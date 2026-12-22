@@ -68,13 +68,12 @@ func TestDownloadURL(t *testing.T) {
 	const target = "https://cdn.example.org/file?sign=foo%2Bbar"
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawURLEncoding} {
 		raw := "https://web-pro2.123952.com/download-v2/?params=" + enc.EncodeToString([]byte(target))
-		_, decoded, err := downloadTarget(raw)
+		decoded, err := downloadTarget(raw)
 		if err != nil || decoded != target {
 			t.Fatalf("%s %v", decoded, err)
 		}
 	}
-	d := new(Pan123)
-	link, err := d.downloadLink(t.Context(), []byte(`{"data":{"RedirectUrl":"https://cdn.example.org/direct"}}`))
+	link, err := downloadLink([]byte(`{"data":{"RedirectUrl":"https://cdn.example.org/direct"}}`))
 	if err != nil || link.URL != "https://cdn.example.org/direct" {
 		t.Fatalf("direct link: %v %v", link, err)
 	}
@@ -97,5 +96,22 @@ func TestTrashPayload(t *testing.T) {
 	d.RequestClients = &model.RequestClients{RestyClient: client}
 	if err := d.Remove(t.Context(), File{FileId: 42, FileName: "example"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDownloadDoesNotRequireRelay(t *testing.T) {
+	const signed = "https://vip-download-cdn.123773.com/file?sign=abc%2Bdef&filename=test.docx"
+	wrapped := "https://web-pro2.123952.com/download-v2/?params=" + base64.URLEncoding.EncodeToString([]byte(signed+"&auto_redirect=0")) + "&is_s3=0"
+	for _, raw := range []string{signed, wrapped, signed + "&auto_redirect=0"} {
+		body, _ := json.Marshal(map[string]any{"data": map[string]string{"DownloadUrl": raw}})
+		link, err := downloadLink(body)
+		if err != nil || link.URL != signed {
+			t.Fatalf("expected original signed URL, got %v %v", link, err)
+		}
+	}
+	for _, params := range []string{"invalid!", base64.StdEncoding.EncodeToString([]byte("http://127.0.0.1/private"))} {
+		if _, err := downloadTarget("https://example.com/download-v2/?params=" + params); err == nil {
+			t.Error("invalid targets must be rejected")
+		}
 	}
 }

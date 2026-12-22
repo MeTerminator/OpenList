@@ -1,23 +1,15 @@
 package _123
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"html"
-	"io"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
-	"time"
 
-	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 )
-
-var href = regexp.MustCompile(`(?i)href\s*=\s*['"]([^'"]+)['"]`)
 
 func validDownload(raw string) bool {
 	u, err := url.Parse(raw)
@@ -32,35 +24,39 @@ func validDownload(raw string) bool {
 	return ip == nil || (ip.IsGlobalUnicast() && !ip.IsPrivate())
 }
 
-func downloadTarget(raw string) (string, string, error) {
+// Use the signed CDN URL directly. The download-v2 wrapper may point at
+// an unavailable relay. Avoid re-encoding the signed query string.
+func downloadTarget(raw string) (string, error) {
 	if !validDownload(raw) {
-		return "", "", errors.New("invalid 123Pan download URL")
+		return "", errors.New("invalid 123Pan download URL")
 	}
 	u, _ := url.Parse(raw)
-	target := raw
-	if encoded := u.Query().Get("params"); encoded != "" {
-		encoded = strings.TrimRight(strings.ReplaceAll(encoded, " ", "+"), "=")
-		for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.RawStdEncoding} {
-			if b, err := enc.DecodeString(encoded); err == nil && validDownload(string(b)) {
-				target = string(b)
-				break
+	if strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/download-v2") {
+		encoded := strings.TrimRight(strings.ReplaceAll(u.Query().Get("params"), " ", "+"), "=")
+		encoded = strings.NewReplacer("+", "-", "/", "_").Replace(encoded)
+		decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+		if err != nil || !validDownload(string(decoded)) {
+			return "", errors.New("invalid 123Pan download parameters")
+		}
+		raw = string(decoded)
+	}
+	// auto_redirect=0 makes the CDN return JSON instead of the file.
+	if strings.Contains(raw, "auto_redirect=0") {
+		target, _ := url.Parse(raw)
+		parts := strings.Split(target.RawQuery, "&")
+		keep := parts[:0]
+		for _, part := range parts {
+			if part != "auto_redirect=0" {
+				keep = append(keep, part)
 			}
 		}
-		if target == raw {
-			return "", "", errors.New("invalid 123Pan download parameters")
-		}
+		target.RawQuery = strings.Join(keep, "&")
+		raw = target.String()
 	}
-	inner, _ := url.Parse(target)
-	if !inner.Query().Has("auto_redirect") {
-		if inner.RawQuery != "" {
-			inner.RawQuery += "&"
-		}
-		inner.RawQuery += "auto_redirect=0"
-	}
-	return "https://web-pro2.123952.com/download-v2/?params=" + base64.URLEncoding.EncodeToString([]byte(inner.String())) + "&is_s3=0", target, nil
+	return raw, nil
 }
 
-func (d *Pan123) downloadLink(ctx context.Context, body []byte) (*model.Link, error) {
+func downloadLink(body []byte) (*model.Link, error) {
 	var reply struct {
 		Data struct {
 			RedirectURL string
@@ -71,47 +67,15 @@ func (d *Pan123) downloadLink(ctx context.Context, body []byte) (*model.Link, er
 	if err := json.Unmarshal(body, &reply); err != nil {
 		return nil, err
 	}
-	for _, raw := range []string{reply.Data.RedirectURL, reply.Data.Redirect} {
-		if raw != "" {
-			if !validDownload(raw) {
-				return nil, errors.New("invalid 123Pan redirect")
-			}
-			return &model.Link{URL: raw}, nil
+	for _, raw := range []string{reply.Data.RedirectURL, reply.Data.Redirect, reply.Data.DownloadURL} {
+		if raw == "" {
+			continue
 		}
-	}
-	endpoint, target, err := downloadTarget(reply.Data.DownloadURL)
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	res, err := base.For(d).NoRedirectClient.R().SetContext(ctx).SetDoNotParseResponse(true).Get(endpoint)
-	if err != nil {
-		return nil, err
-	}
-	defer res.RawBody().Close()
-	location := res.Header().Get("Location")
-	if res.IsSuccess() {
-		data, err := io.ReadAll(io.LimitReader(res.RawBody(), 64<<10))
+		target, err := downloadTarget(raw)
 		if err != nil {
 			return nil, err
 		}
-		var info struct {
-			Data struct {
-				Redirect string `json:"redirect_url"`
-			}
-		}
-		if json.Unmarshal(data, &info) == nil {
-			location = info.Data.Redirect
-		} else if match := href.FindSubmatch(data); len(match) > 0 {
-			location = html.UnescapeString(string(match[1]))
-		}
+		return &model.Link{URL: target}, nil
 	}
-	if location != "" {
-		if !validDownload(location) {
-			return nil, errors.New("invalid 123Pan redirect")
-		}
-		target = location
-	}
-	return &model.Link{URL: target}, nil
+	return nil, errors.New("123Pan returned no download URL")
 }

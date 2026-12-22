@@ -86,7 +86,7 @@ func (d *Pan123) Link(ctx context.Context, file model.Obj, args model.LinkArgs) 
 		if err != nil {
 			return nil, err
 		}
-		return d.downloadLink(ctx, resp)
+		return downloadLink(resp)
 	} else {
 		return nil, fmt.Errorf("can't convert obj")
 	}
