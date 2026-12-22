@@ -44,7 +44,7 @@ func (d *Emby) Init(ctx context.Context) error {
 		d.RootFolderID = "1"
 	}
 
-	d.client = base.HttpClient
+	d.client = base.For(d).HttpClient
 	d.token = strings.TrimSpace(d.ApiKey)
 	d.userID = strings.TrimSpace(d.UserID)
 

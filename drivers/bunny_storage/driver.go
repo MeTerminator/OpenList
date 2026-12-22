@@ -66,9 +66,9 @@ func (d *BunnyStorage) Init(ctx context.Context) error {
 		}
 		d.cdnBase = cdnBase
 	}
-	d.client = base.RestyClient
+	d.client = base.For(d).RestyClient
 	if d.client == nil {
-		d.client = base.NewRestyClient()
+		d.client = base.NewRestyClientFor(d)
 	}
 	return nil
 }

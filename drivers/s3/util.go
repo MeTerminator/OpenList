@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
@@ -33,13 +34,14 @@ func (d *S3) initSession() error {
 	var err error
 	accessKeyID, secretAccessKey, sessionToken := d.AccessKeyID, d.SecretAccessKey, d.SessionToken
 	if d.config.Name == "Doge" {
-		credentialsTmp, err := getCredentials(d.AccessKeyID, d.SecretAccessKey)
+		credentialsTmp, err := d.getCredentials(d.AccessKeyID, d.SecretAccessKey)
 		if err != nil {
 			return err
 		}
 		accessKeyID, secretAccessKey, sessionToken = credentialsTmp.AccessKeyId, credentialsTmp.SecretAccessKey, credentialsTmp.SessionToken
 	}
 	cfg := &aws.Config{
+		HTTPClient:       base.For(d).HttpClient,
 		Credentials:      credentials.NewStaticCredentials(accessKeyID, secretAccessKey, sessionToken),
 		Region:           &d.Region,
 		Endpoint:         &d.Endpoint,

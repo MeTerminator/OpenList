@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	gonet "net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -292,12 +293,19 @@ func ProcessHeader(origin, override http.Header) http.Header {
 
 // RequestHttp deal with Header properly then send the request
 func RequestHttp(ctx context.Context, httpMethod string, headerOverride http.Header, URL string) (*http.Response, error) {
+	return RequestHttpWithTransport(nil, ctx, httpMethod, headerOverride, URL)
+}
+func RequestHttpWithTransport(transport http.RoundTripper, ctx context.Context, httpMethod string, headerOverride http.Header, URL string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, httpMethod, URL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header = headerOverride
-	res, err := HttpClient().Do(req)
+	client := HttpClient()
+	if transport != nil {
+		client = &http.Client{Transport: transport, Timeout: client.Timeout, CheckRedirect: client.CheckRedirect}
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +353,8 @@ func HttpClient() *http.Client {
 	return httpClient
 }
 
-func NewHttpClient() *http.Client {
+func NewHttpClient() *http.Client { return NewHttpClientWithProxy(nil) }
+func NewHttpClientWithProxy(proxy *url.URL) *http.Client {
 	insecureSkipVerify := false
 	if conf.Conf != nil {
 		insecureSkipVerify = conf.Conf.TlsInsecureSkipVerify
@@ -356,6 +365,9 @@ func NewHttpClient() *http.Client {
 	}
 
 	SetProxyIfConfigured(transport)
+	if proxy != nil {
+		transport.Proxy = http.ProxyURL(proxy)
+	}
 
 	return &http.Client{
 		Timeout:   time.Hour * 48,

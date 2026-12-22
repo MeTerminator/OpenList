@@ -87,7 +87,7 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 	d.resolvedRootFolderID = ""
 	d.rootFolderResolved = false
 
-	d.accountClient = base.NewRestyClient().
+	d.accountClient = base.NewRestyClientFor(d).
 		SetBaseURL(accountBaseURL).
 		SetHeader("Accept", "application/json, text/plain, */*").
 		SetHeader("Content-Type", "application/json").
@@ -104,7 +104,7 @@ func (d *GuangYaPan) Init(ctx context.Context) error {
 		SetHeader("X-Client-Version", "0.0.1").
 		SetHeader("X-Device-Id", d.DeviceID)
 
-	d.apiClient = base.NewRestyClient().
+	d.apiClient = base.NewRestyClientFor(d).
 		SetBaseURL(apiBaseURL).
 		SetHeader("Accept", "application/json, text/plain, */*").
 		SetHeader("Content-Type", "application/json").
@@ -425,7 +425,7 @@ func (d *GuangYaPan) Put(ctx context.Context, dstDir model.Obj, file model.FileS
 	}
 
 	ossEndpoint := normalizeOSSEndpoint(token.EndPoint, token.BucketName)
-	client, err := oss.New(ossEndpoint, token.AccessKeyID, token.SecretAccessKey, oss.SecurityToken(token.SessionToken))
+	client, err := oss.New(ossEndpoint, token.AccessKeyID, token.SecretAccessKey, oss.SecurityToken(token.SessionToken), oss.HTTPClient(base.For(d).HttpClient))
 	if err != nil {
 		return nil, fmt.Errorf("create oss client failed: %w", err)
 	}

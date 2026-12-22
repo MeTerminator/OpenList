@@ -233,7 +233,7 @@ func (d *AliDoc) newOSSBucket(info uploadInfoResp) (*oss.Bucket, string, error) 
 	if useCname {
 		options = append(options, oss.UseCname(true))
 	}
-	client, err := netutil.NewOSSClient(
+	client, err := netutil.NewOSSClientFor(d.GetStorage(),
 		endpoint,
 		sts.AccessKeyID,
 		sts.AccessKeySecret,

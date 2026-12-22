@@ -59,10 +59,14 @@ func (d *AzureBlob) Init(ctx context.Context) error {
 	if accountName == endpoint {
 		endpoint = fmt.Sprintf("https://%s.blob.core.windows.net/", accountName)
 	}
+	var transport policy.Transporter
+	if d.RequestClients != nil {
+		transport = d.RequestClients.HttpClient
+	}
 	// Initialize Azure Blob client with retry policy
 	client, err := azblob.NewClientWithSharedKeyCredential(endpoint, credential,
 		&azblob.ClientOptions{ClientOptions: azcore.ClientOptions{
-			Retry: policy.RetryOptions{
+			Transport: transport, Retry: policy.RetryOptions{
 				MaxRetries: MaxRetries,
 				RetryDelay: RetryDelay,
 			},

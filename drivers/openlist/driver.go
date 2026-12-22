@@ -58,7 +58,7 @@ func (d *OpenList) Init(ctx context.Context) error {
 	}
 	if resp.Data.Role == model.GUEST {
 		u := d.Address + "/api/public/settings"
-		res, err := base.RestyClient.R().Get(u)
+		res, err := base.For(d).RestyClient.R().Get(u)
 		if err != nil {
 			return err
 		}
@@ -219,7 +219,7 @@ func (d *OpenList) Put(ctx context.Context, dstDir model.Obj, s model.FileStream
 	req.ContentLength = s.GetSize()
 	// client := base.NewHttpClient()
 	// client.Timeout = time.Hour * 6
-	res, err := base.HttpClient.Do(req)
+	res, err := base.For(d).HttpClient.Do(req)
 	if err != nil {
 		return err
 	}

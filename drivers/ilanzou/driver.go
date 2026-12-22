@@ -52,13 +52,13 @@ func (d *ILanZou) Init(ctx context.Context) error {
 	}
 	// Keep state isolated per storage. The console and CDN issue cookies that
 	// must survive a retry but must never leak to another configured account.
-	d.apiClient = base.NewRestyClient().SetCookieJar(jar)
-	d.linkClient = base.NewRestyClient().SetCookieJar(jar).SetRedirectPolicy(
+	d.apiClient = base.NewRestyClientFor(d).SetCookieJar(jar)
+	d.linkClient = base.NewRestyClientFor(d).SetCookieJar(jar).SetRedirectPolicy(
 		resty.RedirectPolicyFunc(func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		}),
 	)
-	d.upClient = base.NewRestyClient().SetTimeout(time.Minute * 10)
+	d.upClient = base.NewRestyClientFor(d).SetTimeout(time.Minute * 10)
 	if d.UUID == "" {
 		res, err := d.unproved("/getUuid", http.MethodGet, nil)
 		if err != nil {

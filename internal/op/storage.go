@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
@@ -45,6 +46,9 @@ func GetStorageByMountPath(mountPath string) (driver.Driver, error) {
 // CreateStorage Save the storage to database so storage can get an id
 // then instantiate corresponding driver and save it in memory
 func CreateStorage(ctx context.Context, storage model.Storage) (uint, error) {
+	if err := base.ValidateProxy(storage.RequestProxy); err != nil {
+		return 0, err
+	}
 	storage.Modified = time.Now()
 	storage.MountPath = utils.FixAndCleanPath(storage.MountPath)
 	var err error
@@ -66,7 +70,7 @@ func CreateStorage(ctx context.Context, storage model.Storage) (uint, error) {
 	if err != nil {
 		return storage.ID, errors.Wrap(err, "failed init storage but storage is already created")
 	}
-	log.Debugf("storage %+v is created", storageDriver)
+	log.Debugf("storage %s is created", storage.MountPath)
 	return storage.ID, nil
 }
 
@@ -83,7 +87,7 @@ func LoadStorage(ctx context.Context, storage model.Storage) error {
 
 	err = initStorage(ctx, storage, storageDriver)
 	go callStorageHooks("add", storageDriver)
-	log.Debugf("storage %+v is created", storageDriver)
+	log.Debugf("storage %s is created", storage.MountPath)
 	return err
 }
 
@@ -108,7 +112,9 @@ func initStorage(ctx context.Context, storage model.Storage, storageDriver drive
 		}
 	}()
 	// Unmarshal Addition
-	err = utils.Json.UnmarshalFromString(driverStorage.Addition, storageDriver.GetAddition())
+	if err = base.ConfigureProxy(driverStorage); err == nil {
+		err = utils.Json.UnmarshalFromString(driverStorage.Addition, storageDriver.GetAddition())
+	}
 	if err == nil {
 		if ref, ok := storageDriver.(driver.Reference); ok {
 			if strings.HasPrefix(driverStorage.Remark, "ref:/") {
@@ -221,6 +227,9 @@ func DisableStorage(ctx context.Context, id uint) error {
 // get old storage first
 // drop the storage then reinitialize
 func UpdateStorage(ctx context.Context, storage model.Storage) error {
+	if err := base.ValidateProxy(storage.RequestProxy); err != nil {
+		return err
+	}
 	oldStorage, err := db.GetStorageById(storage.ID)
 	if err != nil {
 		return errors.WithMessage(err, "failed get old storage")
@@ -254,9 +263,17 @@ func UpdateStorage(ctx context.Context, storage model.Storage) error {
 		return errors.Wrapf(err, "failed drop storage")
 	}
 
+	// Several SDKs retain clients across Init calls. Rebuild on proxy changes.
+	if oldStorage.RequestProxy != storage.RequestProxy {
+		constructor, e := GetDriver(storage.Driver)
+		if e != nil {
+			return e
+		}
+		storageDriver = constructor()
+	}
 	err = initStorage(ctx, storage, storageDriver)
 	go callStorageHooks("update", storageDriver)
-	log.Debugf("storage %+v is update", storageDriver)
+	log.Debugf("storage %s updated", storage.MountPath)
 	return err
 }
 

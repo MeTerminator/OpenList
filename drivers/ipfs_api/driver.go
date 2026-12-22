@@ -29,6 +29,9 @@ func (d *IPFS) GetAddition() driver.Additional {
 
 func (d *IPFS) Init(ctx context.Context) error {
 	d.sh = shell.NewShell(d.Endpoint)
+	if d.RequestClients != nil {
+		d.sh = shell.NewShellWithClient(d.Endpoint, d.RequestClients.HttpClient)
+	}
 	gateURL, err := url.Parse(d.Gateway)
 	if err != nil {
 		return err

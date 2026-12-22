@@ -20,7 +20,7 @@ import (
 //	m map[string]*SpCookie
 //}{m: make(map[string]*SpCookie)}
 
-func GetCookie(username, password, siteUrl string) (string, error) {
+func GetCookie(username, password, siteUrl string, transport http.RoundTripper) (string, error) {
 	//cookiesMap.Lock()
 	//defer cookiesMap.Unlock()
 	//spCookie, ok := cookiesMap.m[username]
@@ -32,6 +32,7 @@ func GetCookie(username, password, siteUrl string) (string, error) {
 	//}
 	//log.Debugln("fetch new cookie")
 	ca := New(username, password, siteUrl)
+	ca.transport = transport
 	tokenConf, err := ca.Cookies()
 	if err != nil {
 		return "", err

@@ -18,8 +18,12 @@ import (
 )
 
 // NewNoRedirectClient creates an HTTP client that doesn't follow redirects
-func NewNoRedirectCLient() *http.Client {
+func NewNoRedirectCLient() *http.Client { return (&OnedriveSharelink{}).noRedirect() }
+func (d *OnedriveSharelink) noRedirect() *http.Client {
 	client := internalNet.NewHttpClient()
+	if t := d.ProxyTransport(); t != nil {
+		client.Transport = t
+	}
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -27,13 +31,13 @@ func NewNoRedirectCLient() *http.Client {
 }
 
 // getCookiesWithPassword fetches cookies required for authenticated access using the provided password
-func getCookiesWithPassword(ctx context.Context, link, password string) (string, error) {
+func (d *OnedriveSharelink) getCookiesWithPassword(ctx context.Context, link, password string) (string, error) {
 	// Send GET request
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
 		return "", err
 	}
-	resp, err := base.HttpClient.Do(req)
+	resp, err := base.For(d).HttpClient.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +96,7 @@ func getCookiesWithPassword(ctx context.Context, link, password string) (string,
 		"__VIEWSTATEENCRYPTED": []string{""},
 	}
 
-	client := NewNoRedirectCLient()
+	client := d.noRedirect()
 	// Send the POST request, preventing redirects
 	req, err = http.NewRequestWithContext(ctx, http.MethodPost, newURL, strings.NewReader(data.Encode()))
 	if err != nil {
@@ -141,7 +145,7 @@ func (d *OnedriveSharelink) getHeaders(ctx context.Context) (http.Header, error)
 
 	if d.ShareLinkPassword == "" {
 		// Create a no-redirect client
-		clientNoDirect := NewNoRedirectCLient()
+		clientNoDirect := d.noRedirect()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.ShareLinkURL, nil)
 		if err != nil {
 			return nil, err
@@ -169,7 +173,7 @@ func (d *OnedriveSharelink) getHeaders(ctx context.Context) (http.Header, error)
 		header.Set("authority", u.Host)
 		return header, nil
 	} else {
-		cookie, err := getCookiesWithPassword(ctx, d.ShareLinkURL, d.ShareLinkPassword)
+		cookie, err := d.getCookiesWithPassword(ctx, d.ShareLinkURL, d.ShareLinkPassword)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +186,7 @@ func (d *OnedriveSharelink) getHeaders(ctx context.Context) (http.Header, error)
 
 // getFiles retrieves the files from the OneDrive share link at the specified path
 func (d *OnedriveSharelink) getFiles(ctx context.Context, path string) ([]Item, error) {
-	clientNoDirect := NewNoRedirectCLient()
+	clientNoDirect := d.noRedirect()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.ShareLinkURL, nil)
 	if err != nil {
 		return nil, err
@@ -291,7 +295,7 @@ func (d *OnedriveSharelink) getFiles(ctx context.Context, path string) ([]Item, 
 	}
 	tempHeader["Content-Type"] = []string{"application/json;odata=verbose"}
 
-	client := base.HttpClient
+	client := base.For(d).HttpClient
 	postUrl := strings.Join(redirectSplitURL[:len(redirectSplitURL)-3], "/") + "/_api/v2.1/graphql"
 	req, err = http.NewRequestWithContext(ctx, http.MethodPost, postUrl, strings.NewReader(graphqlVar))
 	if err != nil {

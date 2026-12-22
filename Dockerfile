@@ -6,6 +6,7 @@ LABEL stage=go-builder
 WORKDIR /app/
 RUN apk add --no-cache bash curl jq gcc git go musl-dev
 COPY go.mod go.sum ./
+COPY third_party/proton-api-bridge/go.mod ./third_party/proton-api-bridge/
 RUN go mod download
 COPY ./ ./
 RUN bash build.sh release docker

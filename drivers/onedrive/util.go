@@ -81,7 +81,7 @@ func (d *Onedrive) _refreshToken() error {
 			AccessToken  string `json:"access_token"`
 			ErrorMessage string `json:"text"`
 		}
-		_, err := base.RestyClient.R().
+		_, err := base.For(d).RestyClient.R().
 			SetResult(&resp).
 			SetQueryParams(map[string]string{
 				"refresh_ui": d.RefreshToken,
@@ -111,7 +111,7 @@ func (d *Onedrive) _refreshToken() error {
 	url := d.GetMetaUrl(true, "") + "/common/oauth2/v2.0/token"
 	var resp base.TokenResp
 	var e TokenErr
-	_, err := base.RestyClient.R().SetResult(&resp).SetError(&e).SetFormData(map[string]string{
+	_, err := base.For(d).RestyClient.R().SetResult(&resp).SetError(&e).SetFormData(map[string]string{
 		"grant_type":    "refresh_token",
 		"client_id":     d.ClientID,
 		"client_secret": d.ClientSecret,
@@ -133,10 +133,15 @@ func (d *Onedrive) _refreshToken() error {
 }
 
 func (d *Onedrive) Request(url string, method string, callback base.ReqCallback, resp interface{}, noRetry ...bool) ([]byte, error) {
-	if d.ref != nil {
-		return d.ref.Request(url, method, callback, resp)
+	mount := d
+	for d.ref != nil {
+		d = d.ref
 	}
-	req := base.RestyClient.R()
+	client := base.For(d).RestyClient
+	if mount.RequestClients != nil {
+		client = mount.RequestClients.RestyClient
+	}
+	req := client.R()
 	req.SetHeader("Authorization", "Bearer "+d.AccessToken)
 	if callback != nil {
 		callback(req)
@@ -157,7 +162,7 @@ func (d *Onedrive) Request(url string, method string, callback base.ReqCallback,
 				return nil, err
 			}
 			// retry once with the refreshed token, never loop on a bad token
-			return d.Request(url, method, callback, resp, true)
+			return mount.Request(url, method, callback, resp, true)
 		}
 		return nil, errors.New(e.Error.Message)
 	}
@@ -269,7 +274,7 @@ func (d *Onedrive) upBig(ctx context.Context, dstDir model.Obj, stream model.Fil
 				}
 				req.ContentLength = byteSize
 				req.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", finish, finish+byteSize-1, stream.GetSize()))
-				res, err := base.HttpClient.Do(req)
+				res, err := base.For(d).HttpClient.Do(req)
 				if err != nil {
 					return err
 				}

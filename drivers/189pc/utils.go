@@ -187,7 +187,7 @@ func (y *Cloud189PC) put(ctx context.Context, url string, headers map[string]str
 		}
 	}
 
-	resp, err := base.HttpClient.Do(req)
+	resp, err := base.For(y).HttpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -816,7 +816,7 @@ func (y *Cloud189PC) initLoginParam() error {
 	}
 	if imgRes.Size() > 20 {
 		if setting.GetStr(conf.OcrApi) != "" && !y.NoUseOcr {
-			vRes, err := base.RestyClient.R().
+			vRes, err := base.For(y).RestyClient.R().
 				SetMultipartField("image", "validateCode.png", "image/png", bytes.NewReader(imgRes.Body())).
 				Post(setting.GetStr(conf.OcrApi))
 			if err != nil {
@@ -1980,7 +1980,7 @@ func (y *Cloud189PC) getTokenInfo() *AppSessionResp {
 }
 
 func (y *Cloud189PC) getClient() *resty.Client {
-	if y.ref != nil {
+	if y.ref != nil && y.RequestClients == nil {
 		return y.ref.getClient()
 	}
 	return y.client

@@ -83,6 +83,7 @@ func (d *ProtonDrive) Init(ctx context.Context) (err error) {
 	}
 
 	config := &common.Config{
+		Transport:  d.ProxyTransport(),
 		AppVersion: d.appVersion,
 		UserAgent:  d.userAgent,
 		FirstLoginCredential: &common.FirstLoginCredentialData{

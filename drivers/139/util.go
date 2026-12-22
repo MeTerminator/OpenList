@@ -131,7 +131,7 @@ func (d *Yun139) refreshToken() error {
 	url := "https://aas.caiyun.feixin.10086.cn:443/tellin/authTokenRefresh.do"
 	var resp RefreshTokenResp
 	reqBody := "<root><token>" + splits[2] + "</token><account>" + splits[1] + "</account><clienttype>656</clienttype></root>"
-	_, err = base.RestyClient.R().
+	_, err = base.For(d).RestyClient.R().
 		ForceContentType("application/xml").
 		SetBody(reqBody).
 		SetResult(&resp).
@@ -158,7 +158,7 @@ func (d *Yun139) loginAfterAuthorizationFailure(cause error) error {
 }
 
 func (d *Yun139) request(url string, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
-	req := base.RestyClient.R()
+	req := base.For(d).RestyClient.R()
 	randStr := random.String(16)
 	ts := time.Now().Format("2006-01-02 15:04:05")
 	if callback != nil {
@@ -232,7 +232,7 @@ SUCCESS_PROCESS:
 
 func (d *Yun139) requestRoute(data interface{}, resp interface{}) ([]byte, error) {
 	url := "https://user-njs.yun.139.com/user/route/qryRoutePolicy"
-	req := base.RestyClient.R()
+	req := base.For(d).RestyClient.R()
 	randStr := random.String(16)
 	ts := time.Now().Format("2006-01-02 15:04:05")
 	callback := func(req *resty.Request) {
@@ -788,7 +788,7 @@ func linkExpiration(u string) *time.Duration {
 		q := parsed.Query()
 		if signed, err := time.Parse("20060102T150405Z", q.Get("X-Amz-Date")); err == nil {
 			if seconds, err := strconv.ParseInt(q.Get("X-Amz-Expires"), 10, 64); err == nil && seconds > 0 {
-				ttl = time.Until(signed.Add(time.Duration(seconds) * time.Second)) - time.Minute
+				ttl = time.Until(signed.Add(time.Duration(seconds)*time.Second)) - time.Minute
 			}
 		}
 	}
@@ -884,7 +884,7 @@ func (d *Yun139) yunClientInfo() string {
 }
 
 func (d *Yun139) newRequest(url string, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
-	req := base.RestyClient.R()
+	req := base.For(d).RestyClient.R()
 	randStr := random.String(16)
 	ts := time.Now().Format("2006-01-02 15:04:05")
 	if callback != nil {
@@ -1134,7 +1134,7 @@ func (d *Yun139) uploadPersonalParts(ctx context.Context, parts []PartInfo, urls
 				if _, err := rd.Seek(0, io.SeekStart); err != nil {
 					return retry.Unrecoverable(err)
 				}
-				err := putPersonalPart(ctx, uploadURL, part.PartSize, io.TeeReader(rd, p))
+				err := d.putPersonalPart(ctx, uploadURL, part.PartSize, io.TeeReader(rd, p))
 				if errors.Is(err, errUploadURLExpired) {
 					return retry.Unrecoverable(err)
 				}
@@ -1164,7 +1164,7 @@ func (d *Yun139) uploadPersonalParts(ctx context.Context, parts []PartInfo, urls
 	return nil
 }
 
-func putPersonalPart(ctx context.Context, uploadURL string, size int64, body io.Reader) error {
+func (d *Yun139) putPersonalPart(ctx context.Context, uploadURL string, size int64, body io.Reader) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadURL, body)
 	if err != nil {
 		return err
@@ -1174,7 +1174,7 @@ func putPersonalPart(ctx context.Context, uploadURL string, size int64, body io.
 	req.Header.Set("Referer", "https://yun.139.com/")
 	req.ContentLength = size
 
-	res, err := base.HttpClient.Do(req)
+	res, err := base.For(d).HttpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -1296,11 +1296,11 @@ func mailXMLHeaders(cookie string) map[string]string {
 	}
 }
 
-func new139RestyClient() *resty.Client {
-	if base.RestyClient != nil {
-		return base.RestyClient.Clone()
+func (d *Yun139) new139RestyClient() *resty.Client {
+	if base.For(d).RestyClient != nil {
+		return base.For(d).RestyClient.Clone()
 	}
-	return base.NewRestyClient()
+	return base.NewRestyClientFor(d)
 }
 
 func (d *Yun139) sendSMSVerificationCode(riskCode string) error {
@@ -1325,7 +1325,7 @@ func (d *Yun139) sendSMSVerificationCode(riskCode string) error {
 		mailXMLField("scene", strconv.Itoa(scene)),
 		"</object>",
 	}, "")
-	res, err := new139RestyClient().SetRetryCount(0).R().
+	res, err := d.new139RestyClient().SetRetryCount(0).R().
 		SetHeaders(mailXMLHeaders(d.MailCookies)).
 		SetBody(body).
 		Post(mailSMSURL + "?func=" + url.QueryEscape("login:sendSmsCodeByScene") + "&cguid=" + strconv.FormatInt(time.Now().UnixMilli(), 10))
@@ -1378,7 +1378,7 @@ func (d *Yun139) verifySMSCode(riskCode string) (string, error) {
 		pwdType,
 		"</object>",
 	}, "")
-	res, err := new139RestyClient().SetRetryCount(0).R().
+	res, err := d.new139RestyClient().SetRetryCount(0).R().
 		SetHeaders(mailXMLHeaders(d.MailCookies)).
 		SetBody(body).
 		Post(mailSMSURL + "?func=" + url.QueryEscape("/login/inlogin.action") + "&cguid=" + strconv.FormatInt(time.Now().UnixMilli(), 10))
@@ -1454,7 +1454,7 @@ func (d *Yun139) step1_password_login() (string, error) {
 	log.Debugf("DEBUG: 登录请求 URL: %s", loginURL)
 	log.Debugf("DEBUG: 登录请求已准备")
 
-	res, err := new139RestyClient().
+	res, err := d.new139RestyClient().
 		SetRetryCount(0).
 		SetRedirectPolicy(resty.RedirectPolicyFunc(func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -1535,7 +1535,7 @@ func (d *Yun139) step2_get_single_token(sid string) (string, error) {
 	log.Debugf("DEBUG: 换passid 请求 URL: %s", exchangeArtifactURL)
 	log.Debugf("DEBUG: 换passid 请求 Headers: %+v", exchangePassidHeaders)
 
-	res, err := base.RestyClient.R().
+	res, err := base.For(d).RestyClient.R().
 		SetHeaders(exchangePassidHeaders).
 		Post(exchangeArtifactURL)
 
@@ -1732,7 +1732,7 @@ func (d *Yun139) yun139EncryptedRequest(url string, body interface{}, headers ma
 	payload := base64.StdEncoding.EncodeToString(append(iv, encryptedBody...))
 
 	// 4. Make the request
-	res, err := base.RestyClient.R().
+	res, err := base.For(d).RestyClient.R().
 		SetHeaders(headers).
 		SetBody(payload).
 		Post(url)

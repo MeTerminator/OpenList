@@ -112,6 +112,9 @@ func (d *Teldrive) getFilePart(fileId string) ([]FilePart, error) {
 func (d *Teldrive) singleUploadRequest(ctx context.Context, fileId string, callback base.ReqCallback, resp any) error {
 	url := d.Address + "/api/uploads/" + fileId
 	client := resty.New().SetTimeout(0)
+	if d.RequestProxy != "" {
+		client.SetProxy(d.RequestProxy)
+	}
 
 	req := client.R().
 		SetContext(ctx)

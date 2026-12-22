@@ -22,16 +22,19 @@ const UserAgent = "Mozilla/5.0 (Macintosh; Apple macOS 26_1_0) AppleWebKit/537.3
 const UserAgentNT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/142.0.0.0 OpenList/425.6.30"
 
 func InitClient() {
-	NoRedirectClient = resty.New().SetRedirectPolicy(
+	NoRedirectClient = newNoRedirectClient()
+	RestyClient = NewRestyClient()
+	HttpClient = net.NewHttpClient()
+}
+func newNoRedirectClient() *resty.Client {
+	client := resty.New().SetRedirectPolicy(
 		resty.RedirectPolicyFunc(func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		}),
-	).SetTLSClientConfig(&tls.Config{InsecureSkipVerify: conf.Conf.TlsInsecureSkipVerify})
-	NoRedirectClient.SetHeader("user-agent", UserAgent)
-	net.SetRestyProxyIfConfigured(NoRedirectClient)
-
-	RestyClient = NewRestyClient()
-	HttpClient = net.NewHttpClient()
+	).SetTLSClientConfig(&tls.Config{InsecureSkipVerify: conf.Conf != nil && conf.Conf.TlsInsecureSkipVerify})
+	client.SetHeader("user-agent", UserAgent)
+	net.SetRestyProxyIfConfigured(client)
+	return client
 }
 
 func NewRestyClient() *resty.Client {
@@ -40,7 +43,7 @@ func NewRestyClient() *resty.Client {
 		SetRetryCount(3).
 		SetRetryResetReaders(true).
 		SetTimeout(DefaultTimeout).
-		SetTLSClientConfig(&tls.Config{InsecureSkipVerify: conf.Conf.TlsInsecureSkipVerify})
+		SetTLSClientConfig(&tls.Config{InsecureSkipVerify: conf.Conf != nil && conf.Conf.TlsInsecureSkipVerify})
 
 	net.SetRestyProxyIfConfigured(client)
 	return client

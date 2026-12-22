@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	pbPublicUser "github.com/city404/v6-public-rpc-proto/go/v6/user"
@@ -51,6 +53,11 @@ func (d *HalalCloud) NewAuthServiceWithOauth(options ...HalalOption) (*AuthServi
 	}
 
 	grpcOptions := svc.dopts.grpcOptions
+	if d.RequestProxy != "" {
+		grpcOptions = append(grpcOptions, grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			return base.DialStorage(ctx, d.RequestProxy, addr)
+		}))
+	}
 	grpcOptions = append(grpcOptions, grpc.WithAuthority(grpcServerAuth), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{})), grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply interface{}, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		ctxx := svc.signContext(method, ctx)
 		err := invoker(ctxx, method, req, reply, cc, opts...) // invoking RPC method
@@ -113,6 +120,11 @@ func (d *HalalCloud) NewAuthService(refreshToken string, options ...HalalOption)
 	}
 
 	grpcOptions := svc.dopts.grpcOptions
+	if d.RequestProxy != "" {
+		grpcOptions = append(grpcOptions, grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			return base.DialStorage(ctx, d.RequestProxy, addr)
+		}))
+	}
 	grpcOptions = append(grpcOptions, grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(10*1024*1024), grpc.MaxCallRecvMsgSize(10*1024*1024)), grpc.WithAuthority(grpcServerAuth), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{})), grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply interface{}, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		ctxx := svc.signContext(method, ctx)
 		err := invoker(ctxx, method, req, reply, cc, opts...) // invoking RPC method
@@ -218,13 +230,13 @@ func (d *HalalCloud) GetCurrentDir(dir model.Obj) string {
 type Common struct {
 }
 
-func getRawFiles(addr *pubUserFile.SliceDownloadInfo) ([]byte, error) {
+func (oo *openObject) getRawFiles(addr *pubUserFile.SliceDownloadInfo) ([]byte, error) {
 
 	if addr == nil {
 		return nil, errors.New("addr is nil")
 	}
 
-	client := http.Client{
+	client := http.Client{Transport: oo.transport,
 		Timeout: time.Duration(60 * time.Second), // Set timeout to 5 seconds
 	}
 	resp, err := client.Get(addr.DownloadAddress)
@@ -268,16 +280,17 @@ func getRawFiles(addr *pubUserFile.SliceDownloadInfo) ([]byte, error) {
 }
 
 type openObject struct {
-	ctx     context.Context
-	mu      sync.Mutex
-	d       []*pubUserFile.SliceDownloadInfo
-	id      int
-	skip    int64
-	chunk   *[]byte
-	chunks  *[]chunkSize
-	closed  bool
-	sha     string
-	shaTemp hash.Hash
+	transport http.RoundTripper
+	ctx       context.Context
+	mu        sync.Mutex
+	d         []*pubUserFile.SliceDownloadInfo
+	id        int
+	skip      int64
+	chunk     *[]byte
+	chunks    *[]chunkSize
+	closed    bool
+	sha       string
+	shaTemp   hash.Hash
 }
 
 // get the next chunk
@@ -287,7 +300,7 @@ func (oo *openObject) getChunk(ctx context.Context) (err error) {
 	}
 	var chunk []byte
 	err = utils.Retry(3, time.Second, func() (err error) {
-		chunk, err = getRawFiles(oo.d[oo.id])
+		chunk, err = oo.getRawFiles(oo.d[oo.id])
 		return err
 	})
 	if err != nil {

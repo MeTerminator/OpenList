@@ -78,15 +78,13 @@ func (y *Cloud189PC) Init(ctx context.Context) (err error) {
 		y.uploadThread, y.UploadThread = 3, "3"
 	}
 
+	if y.ref == nil || y.RequestClients != nil {
+		y.client = base.NewRestyClientFor(y).SetHeaders(map[string]string{
+			"Accept":  "application/json;charset=UTF-8",
+			"Referer": WEB_URL,
+		})
+	}
 	if y.ref == nil {
-		// 初始化请求客户端
-		if y.client == nil {
-			y.client = base.NewRestyClient().SetHeaders(map[string]string{
-				"Accept":  "application/json;charset=UTF-8",
-				"Referer": WEB_URL,
-			})
-		}
-
 		// 先尝试用Token刷新，之后尝试登陆
 		if y.Addition.AccessToken != "" {
 			y.tokenInfo = &AppSessionResp{AccessToken: y.Addition.AccessToken, RefreshToken: y.Addition.RefreshToken}
@@ -187,7 +185,7 @@ func (y *Cloud189PC) Link(ctx context.Context, file model.Obj, args model.LinkAr
 
 	// 重定向获取真实链接
 	downloadUrl.URL = strings.Replace(strings.ReplaceAll(downloadUrl.URL, "&amp;", "&"), "http://", "https://", 1)
-	res, err := base.NoRedirectClient.R().SetContext(ctx).SetDoNotParseResponse(true).Get(downloadUrl.URL)
+	res, err := base.For(y).NoRedirectClient.R().SetContext(ctx).SetDoNotParseResponse(true).Get(downloadUrl.URL)
 	if err != nil {
 		return nil, err
 	}

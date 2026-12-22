@@ -45,7 +45,7 @@ func (x *ThunderX) Init(ctx context.Context) (err error) {
 	if x.XunLeiXCommon == nil {
 		x.XunLeiXCommon = &XunLeiXCommon{
 			Common: &Common{
-				client:            base.NewRestyClient(),
+				client:            base.NewRestyClientFor(x),
 				Algorithms:        Algorithms,
 				DeviceID:          utils.GetMD5EncodeStr(x.Username + x.Password),
 				ClientID:          ClientID,
@@ -141,7 +141,7 @@ func (x *ThunderXExpert) Init(ctx context.Context) (err error) {
 		x.identity = identity
 		x.XunLeiXCommon = &XunLeiXCommon{
 			Common: &Common{
-				client: base.NewRestyClient(),
+				client: base.NewRestyClientFor(x),
 
 				DeviceID: func() string {
 					if len(x.DeviceID) != 32 {
@@ -401,6 +401,7 @@ func (xc *XunLeiXCommon) Put(ctx context.Context, dstDir model.Obj, file model.F
 	if resp.UploadType == UPLOAD_TYPE_RESUMABLE {
 		param.Endpoint = strings.TrimLeft(param.Endpoint, param.Bucket+".")
 		s, err := session.NewSession(&aws.Config{
+			HTTPClient:  xc.client.GetClient(),
 			Credentials: credentials.NewStaticCredentials(param.AccessKeyID, param.AccessKeySecret, param.SecurityToken),
 			Region:      aws.String("xunlei"),
 			Endpoint:    aws.String(param.Endpoint),

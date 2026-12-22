@@ -54,9 +54,13 @@ func GetApi(rawUrl string) string {
 
 func (d *Pan123Share) request(url string, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
 	if d.ref != nil {
-		return d.ref.Request(url, method, callback, resp)
+		client := base.For(d.ref).RestyClient
+		if d.RequestClients != nil {
+			client = d.RequestClients.RestyClient
+		}
+		return d.ref.RequestWithClient(client, GetApi(url), method, callback, resp)
 	}
-	req := base.RestyClient.R()
+	req := base.For(d).RestyClient.R()
 	req.SetHeaders(map[string]string{
 		"origin":        "https://yun.123pan.com",
 		"referer":       "https://yun.123pan.com/",

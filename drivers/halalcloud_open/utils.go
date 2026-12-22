@@ -24,7 +24,7 @@ func (oo *openObject) getChunk(_ context.Context) (err error) {
 	}
 	var chunk []byte
 	err = utils.Retry(3, time.Second, func() (err error) {
-		chunk, err = getRawFiles(oo.d[oo.id])
+		chunk, err = oo.getRawFiles(oo.d[oo.id])
 		return err
 	})
 	if err != nil {
@@ -98,16 +98,17 @@ type chunkSize struct {
 }
 
 type openObject struct {
-	ctx     context.Context
-	mu      sync.Mutex
-	d       []*sdkUserFile.SliceDownloadInfo
-	id      int
-	skip    int64
-	chunk   []byte
-	chunks  []chunkSize
-	closed  bool
-	sha     string
-	shaTemp hash.Hash
+	transport http.RoundTripper
+	ctx       context.Context
+	mu        sync.Mutex
+	d         []*sdkUserFile.SliceDownloadInfo
+	id        int
+	skip      int64
+	chunk     []byte
+	chunks    []chunkSize
+	closed    bool
+	sha       string
+	shaTemp   hash.Hash
 }
 
 func getChunkSizes(sliceSize []*sdkUserFile.SliceSize) (chunks []chunkSize) {
@@ -135,13 +136,13 @@ func (oo *openObject) ChunkLocation(id int) (position int64, size int, err error
 	return (oo.chunks)[id].position, (oo.chunks)[id].size, nil
 }
 
-func getRawFiles(addr *sdkUserFile.SliceDownloadInfo) ([]byte, error) {
+func (oo *openObject) getRawFiles(addr *sdkUserFile.SliceDownloadInfo) ([]byte, error) {
 
 	if addr == nil {
 		return nil, errors.New("addr is nil")
 	}
 
-	client := http.Client{
+	client := http.Client{Transport: oo.transport,
 		Timeout: time.Duration(60 * time.Second), // Set timeout to 60 seconds
 	}
 	resp, err := client.Get(addr.DownloadAddress)

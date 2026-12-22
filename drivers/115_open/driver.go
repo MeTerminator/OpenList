@@ -69,6 +69,9 @@ func (d *Open115) Init(ctx context.Context) error {
 	d.client = sdk.New(sdk.WithRefreshToken(d.Addition.RefreshToken),
 		sdk.WithAccessToken(d.Addition.AccessToken),
 		sdk.WithOnRefreshToken(d.onTokenRefreshed))
+	if d.RequestClients != nil {
+		d.client.SetProxy(d.RequestProxy)
+	}
 	if flags.Debug || flags.Dev {
 		d.client.SetDebug(true)
 	}

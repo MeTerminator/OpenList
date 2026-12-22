@@ -81,7 +81,7 @@ func (d *HalalCloudOpen) getLink(ctx context.Context, file model.Obj, args model
 		if httpRange.Length < 0 || httpRange.Start+httpRange.Length >= size {
 			length = size - httpRange.Start
 		}
-		oo := &openObject{
+		oo := &openObject{transport: d.ProxyTransport(),
 			ctx:     ctx,
 			d:       fileAddrs,
 			chunk:   []byte{},

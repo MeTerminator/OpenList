@@ -90,6 +90,9 @@ func (d *Pan115Share) login() error {
 		driver115.UA(base.UserAgentNT),
 	}
 	d.client = driver115.New(opts...)
+	if d.RequestProxy != "" {
+		d.client.Client.SetProxy(d.RequestProxy)
+	}
 	if _, err := d.client.GetShareSnap(d.ShareCode, d.ReceiveCode, ""); err != nil {
 		return errors.Wrap(err, "failed to get share snap")
 	}

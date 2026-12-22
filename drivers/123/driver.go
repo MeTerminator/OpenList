@@ -2,19 +2,17 @@ package _123
 
 import (
 	"context"
-	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"golang.org/x/time/rate"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
-	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
@@ -23,13 +21,15 @@ import (
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/s3/s3manager"
 	"github.com/go-resty/resty/v2"
-	log "github.com/sirupsen/logrus"
+	"golang.org/x/time/rate"
 )
 
 type Pan123 struct {
 	model.Storage
 	Addition
 	apiRateLimit sync.Map
+	authMu       sync.Mutex
+	fallback     atomic.Bool
 }
 
 func (d *Pan123) Config() driver.Config {
@@ -41,15 +41,20 @@ func (d *Pan123) GetAddition() driver.Additional {
 }
 
 func (d *Pan123) Init(ctx context.Context) error {
+	if d.AccessToken == "" {
+		if err := d.login(ctx); err != nil {
+			return err
+		}
+	}
 	_, err := d.Request(UserInfo, http.MethodGet, func(req *resty.Request) {
-		req.SetHeader("platform", "web")
+		req.SetContext(ctx)
 	}, nil)
 	return err
 }
 
 func (d *Pan123) Drop(ctx context.Context) error {
 	_, _ = d.Request(Logout, http.MethodPost, func(req *resty.Request) {
-		req.SetBody(base.Json{})
+		req.SetContext(ctx).SetBody(base.Json{})
 	}, nil)
 	return nil
 }
@@ -76,91 +81,114 @@ func (d *Pan123) Link(ctx context.Context, file model.Obj, args model.LinkArgs) 
 			"type":      f.Type,
 		}
 		resp, err := d.Request(DownloadInfo, http.MethodPost, func(req *resty.Request) {
-			req.SetBody(data)
+			req.SetContext(ctx).SetBody(data)
 		}, nil)
 		if err != nil {
 			return nil, err
 		}
-		downloadUrl := utils.Json.Get(resp, "data", "DownloadUrl").ToString()
-		ou, err := url.Parse(downloadUrl)
-		if err != nil {
-			return nil, err
-		}
-		u_ := ou.String()
-		nu := ou.Query().Get("params")
-		if nu != "" {
-			du, _ := base64.StdEncoding.DecodeString(nu)
-			u, err := url.Parse(string(du))
-			if err != nil {
-				return nil, err
-			}
-			u_ = u.String()
-		}
-
-		log.Debug("download url: ", u_)
-		res, err := base.NoRedirectClient.R().SetHeader("Referer", "https://yun.123pan.com/").Get(u_)
-		if err != nil {
-			return nil, err
-		}
-		log.Debug(res.String())
-		link := model.Link{
-			URL: u_,
-		}
-		log.Debugln("res code: ", res.StatusCode())
-		if res.StatusCode() == 302 {
-			link.URL = res.Header().Get("location")
-		} else if res.StatusCode() < 300 {
-			link.URL = utils.Json.Get(res.Body(), "data", "redirect_url").ToString()
-		}
-		link.Header = http.Header{
-			"Referer": []string{fmt.Sprintf("%s://%s/", ou.Scheme, ou.Host)},
-		}
-		return &link, nil
+		return d.downloadLink(ctx, resp)
 	} else {
 		return nil, fmt.Errorf("can't convert obj")
 	}
 }
 
 func (d *Pan123) MakeDir(ctx context.Context, parentDir model.Obj, dirName string) error {
+	parentDirID, err := strconv.ParseInt(parentDir.GetID(), 10, 64)
+	if err != nil {
+		return err
+	}
 	data := base.Json{
 		"driveId":      0,
 		"etag":         "",
 		"fileName":     dirName,
-		"parentFileId": parentDir.GetID(),
+		"parentFileId": parentDirID,
 		"size":         0,
 		"type":         1,
+		"duplicate":    1,
+		"NotReuse":     true,
+		"event":        "newCreateFolder",
+		"operateType":  1,
 	}
-	_, err := d.Request(Mkdir, http.MethodPost, func(req *resty.Request) {
-		req.SetBody(data)
+	_, err = d.Request(Mkdir, http.MethodPost, func(req *resty.Request) {
+		req.SetContext(ctx).SetBody(data)
 	}, nil)
 	return err
 }
 
 func (d *Pan123) Move(ctx context.Context, srcObj, dstDir model.Obj) error {
-	data := base.Json{
-		"fileIdList":   []base.Json{{"FileId": srcObj.GetID()}},
-		"parentFileId": dstDir.GetID(),
+	srcObjID, err := strconv.ParseInt(srcObj.GetID(), 10, 64)
+	if err != nil {
+		return err
 	}
-	_, err := d.Request(Move, http.MethodPost, func(req *resty.Request) {
-		req.SetBody(data)
+	dstDirID, err := strconv.ParseInt(dstDir.GetID(), 10, 64)
+	if err != nil {
+		return err
+	}
+	data := base.Json{
+		"fileIdList":   []base.Json{{"FileId": srcObjID}},
+		"parentFileId": dstDirID,
+	}
+	_, err = d.Request(Move, http.MethodPost, func(req *resty.Request) {
+		req.SetContext(ctx).SetBody(data)
 	}, nil)
 	return err
 }
 
 func (d *Pan123) Rename(ctx context.Context, srcObj model.Obj, newName string) error {
+	srcObjID, err := strconv.ParseInt(srcObj.GetID(), 10, 64)
+	if err != nil {
+		return err
+	}
 	data := base.Json{
 		"driveId":  0,
-		"fileId":   srcObj.GetID(),
+		"fileId":   srcObjID,
 		"fileName": newName,
 	}
-	_, err := d.Request(Rename, http.MethodPost, func(req *resty.Request) {
-		req.SetBody(data)
+	_, err = d.Request(Rename, http.MethodPost, func(req *resty.Request) {
+		req.SetContext(ctx).SetBody(data)
 	}, nil)
 	return err
 }
 
 func (d *Pan123) Copy(ctx context.Context, srcObj, dstDir model.Obj) error {
-	return errs.NotSupport
+	src, err := strconv.ParseInt(srcObj.GetID(), 10, 64)
+	if err != nil {
+		return err
+	}
+	dst, err := strconv.ParseInt(dstDir.GetID(), 10, 64)
+	if err != nil {
+		return err
+	}
+	var task struct{ Data struct{ TaskID json.Number } }
+	_, err = d.Request(CopyAPI+"/async", http.MethodPost, func(r *resty.Request) {
+		r.SetContext(ctx).SetBody(base.Json{"fileList": []base.Json{{"FileId": src}}, "targetFileId": dst})
+	}, &task)
+	if err != nil {
+		return err
+	}
+	if task.Data.TaskID == "" {
+		return fmt.Errorf("123Pan copy response missing task ID")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	for {
+		if err = d.APIRateLimit(ctx, CopyAPI); err != nil {
+			return err
+		}
+		var state struct{ Data struct{ Status int } }
+		_, err = d.Request(CopyAPI+"/task", http.MethodGet, func(r *resty.Request) { r.SetContext(ctx).SetQueryParam("taskId", task.Data.TaskID.String()) }, &state)
+		if err != nil {
+			return err
+		}
+		switch state.Data.Status {
+		case 2:
+			return nil
+		case 1, 4:
+			continue
+		default:
+			return fmt.Errorf("123Pan copy task %s failed (status %d)", task.Data.TaskID, state.Data.Status)
+		}
+	}
 }
 
 func (d *Pan123) Remove(ctx context.Context, obj model.Obj) error {
@@ -168,10 +196,10 @@ func (d *Pan123) Remove(ctx context.Context, obj model.Obj) error {
 		data := base.Json{
 			"driveId":           0,
 			"operation":         true,
-			"fileTrashInfoList": []File{f},
+			"fileTrashInfoList": []base.Json{{"FileId": f.FileId}},
 		}
 		_, err := d.Request(Trash, http.MethodPost, func(req *resty.Request) {
-			req.SetBody(data)
+			req.SetContext(ctx).SetBody(data)
 		}, nil)
 		return err
 	} else {
@@ -198,13 +226,13 @@ func (d *Pan123) Put(ctx context.Context, dstDir model.Obj, file model.FileStrea
 		"type":         0,
 	}
 	var resp UploadResp
-	res, err := d.Request(UploadRequest, http.MethodPost, func(req *resty.Request) {
-		req.SetBody(data).SetContext(ctx)
+	_, err = d.Request(UploadRequest, http.MethodPost, func(req *resty.Request) {
+		req.SetContext(ctx).SetBody(data)
 	}, &resp)
 	if err != nil {
 		return err
 	}
-	log.Debugln("upload request res: ", string(res))
+
 	if resp.Data.Reuse || resp.Data.Key == "" {
 		return nil
 	}
@@ -213,6 +241,7 @@ func (d *Pan123) Put(ctx context.Context, dstDir model.Obj, file model.FileStrea
 		return err
 	} else {
 		cfg := &aws.Config{
+			HTTPClient:       base.For(d).HttpClient,
 			Credentials:      credentials.NewStaticCredentials(resp.Data.AccessKeyId, resp.Data.SecretAccessKey, resp.Data.SessionToken),
 			Region:           aws.String("123pan"),
 			Endpoint:         aws.String(resp.Data.EndPoint),

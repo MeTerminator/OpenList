@@ -179,7 +179,7 @@ func (d *AliyundriveOpen) callbackRangeReader(url string, size int64) stream.Ran
 			if err != nil {
 				return nil, err
 			}
-			body, retry, err := openCallbackRange(ctx, url, size, requested)
+			body, retry, err := d.openCallbackRange(ctx, url, size, requested)
 			if !retry && err == nil {
 				return newCallbackBody(ctx, body, permit.release), nil
 			}
@@ -204,7 +204,7 @@ func (d *AliyundriveOpen) callbackRangeReader(url string, size int64) stream.Ran
 	}
 }
 
-func openCallbackRange(ctx context.Context, url string, size int64, requested http_range.Range) (io.ReadCloser, bool, error) {
+func (d *AliyundriveOpen) openCallbackRange(ctx context.Context, url string, size int64, requested http_range.Range) (io.ReadCloser, bool, error) {
 	requestHeader, _ := ctx.Value(conf.RequestHeaderKey).(http.Header)
 	header := anet.ProcessHeader(requestHeader, nil)
 	header = http_range.ApplyRangeToHttpHeader(requested, header)
@@ -213,7 +213,11 @@ func openCallbackRange(ctx context.Context, url string, size int64, requested ht
 		return nil, false, fmt.Errorf("create Aliyun callback request: %w", err)
 	}
 	req.Header = header
-	response, err := anet.HttpClient().Do(req)
+	client := anet.HttpClient()
+	if d.RequestClients != nil {
+		client = d.RequestClients.HttpClient
+	}
+	response, err := client.Do(req)
 	if err != nil {
 		return nil, false, fmt.Errorf("Aliyun callback request failed: %w", err)
 	}

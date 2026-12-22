@@ -257,7 +257,7 @@ func (d *HalalCloud) getLink(ctx context.Context, file model.Obj, args model.Lin
 		if httpRange.Length < 0 || httpRange.Start+httpRange.Length >= size {
 			length = size - httpRange.Start
 		}
-		oo := &openObject{
+		oo := &openObject{transport: d.ProxyTransport(),
 			ctx:     ctx,
 			d:       fileAddrs,
 			chunk:   &[]byte{},
@@ -374,7 +374,7 @@ func (d *HalalCloud) put(ctx context.Context, dstDir model.Obj, fileStream model
 	u.Host = "s3." + u.Host
 	result.Endpoint = u.String()
 	s, err := session.NewSession(&aws.Config{
-		HTTPClient:       base.HttpClient,
+		HTTPClient:       base.For(d).HttpClient,
 		Credentials:      credentials.NewStaticCredentials(result.AccessKey, result.SecretKey, result.Token),
 		Region:           aws.String(result.Region),
 		Endpoint:         aws.String(result.Endpoint),

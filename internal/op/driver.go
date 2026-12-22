@@ -136,6 +136,11 @@ func getMainItems(config driver.Config) []driver.Item {
 		}
 	}
 	items = append(items, driver.Item{
+		Name: "request_proxy",
+		Type: conf.TypeString,
+		Help: "Outbound HTTP, HTTPS or SOCKS5 proxy URL. Leave blank to inherit server settings.",
+	})
+	items = append(items, driver.Item{
 		Name: "down_proxy_url",
 		Type: conf.TypeText,
 	})

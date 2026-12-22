@@ -13,8 +13,13 @@ import (
 // do others that not defined in Driver interface
 
 func (d *CnbReleases) Request(method string, path string, callback base.ReqCallback, resp any) error {
-	if d.ref != nil {
-		return d.ref.Request(method, path, callback, resp)
+	mount := d
+	for d.ref != nil {
+		d = d.ref
+	}
+	client := base.For(d).RestyClient
+	if mount.RequestClients != nil {
+		client = mount.RequestClients.RestyClient
 	}
 	var url string
 	if strings.HasPrefix(path, "http") {
@@ -22,7 +27,7 @@ func (d *CnbReleases) Request(method string, path string, callback base.ReqCallb
 	} else {
 		url = "https://api.cnb.cool" + path
 	}
-	req := base.RestyClient.R()
+	req := client.R()
 	req.SetHeader("Accept", "application/json")
 	req.SetAuthScheme("Bearer")
 	req.SetAuthToken(d.Token)

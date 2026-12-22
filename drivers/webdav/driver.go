@@ -74,7 +74,7 @@ func (d *WebDav) Link(ctx context.Context, file model.Obj, args model.LinkArgs) 
 	}
 	if args.Redirect {
 		// get the url after redirect
-		req := base.NoRedirectClient.R()
+		req := base.For(d).NoRedirectClient.R()
 		req.Header = header
 		req.SetDoNotParseResponse(true)
 		res, err := req.Get(url)
@@ -133,7 +133,7 @@ func (d *WebDav) Get(ctx context.Context, _path string) (model.Obj, error) {
 	info, err := d.client.Stat(_path)
 	if err != nil && !gowebdav.IsErrNotFound(err) && !strings.HasSuffix(_path, "/") {
 		// As in RFC 4918 Section 5.2, retry failed slash-less collection PROPFINDs
-                // once with the canonical trailing-slash URL
+		// once with the canonical trailing-slash URL
 		info, err = d.client.Stat(_path + "/")
 	}
 	if err != nil {

@@ -13,7 +13,7 @@ type Addition struct {
 	//OrderDirection string `json:"order_direction" type:"select" options:"asc,desc" default:"asc"`
 	AccessToken  string
 	UploadThread int    `json:"UploadThread" type:"number" default:"3" help:"the threads of upload"`
-	Platform     string `json:"platform" type:"string" default:"web" help:"the platform header value, sent with API requests"`
+	Platform     string `json:"platform" type:"select" options:"android,web" default:"android" help:"the platform header value, sent with API requests"`
 }
 
 var config = driver.Config{
@@ -29,7 +29,7 @@ func init() {
 		return &Pan123{
 			Addition: Addition{
 				UploadThread: 3,
-				Platform:     "web",
+				Platform:     "android",
 			},
 		}
 	})

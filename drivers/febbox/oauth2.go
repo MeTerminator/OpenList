@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 )
 
 type customTokenSource struct {
+	client       *http.Client
 	config       *clientcredentials.Config
 	ctx          context.Context
 	refreshToken string
@@ -37,7 +39,7 @@ func (c *customTokenSource) Token() (*oauth2.Token, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +83,7 @@ func (c *customTokenSource) Token() (*oauth2.Token, error) {
 
 func (d *FebBox) initializeOAuth2Token(ctx context.Context, oauth2Config *clientcredentials.Config, refreshToken string) {
 	d.oauth2Token = oauth2.ReuseTokenSource(nil, &customTokenSource{
+		client:       base.DefaultHTTPFor(d),
 		config:       oauth2Config,
 		ctx:          ctx,
 		refreshToken: refreshToken,

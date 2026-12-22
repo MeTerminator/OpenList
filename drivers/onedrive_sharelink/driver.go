@@ -354,7 +354,7 @@ func (d *OnedriveSharelink) uploadContent(ctx context.Context, uploadURL string,
 		return err
 	}
 	req.ContentLength = file.GetSize()
-	resp, err := base.HttpClient.Do(req)
+	resp, err := base.For(d).HttpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -419,7 +419,7 @@ func (d *OnedriveSharelink) uploadSessionChunk(ctx context.Context, uploadURL st
 	if total > 0 {
 		req.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+size-1, total))
 	}
-	resp, err := base.HttpClient.Do(req)
+	resp, err := base.For(d).HttpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -479,7 +479,7 @@ func (d *OnedriveSharelink) doJSON(ctx context.Context, method, rawURL string, b
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return base.HttpClient.Do(req)
+	return base.For(d).HttpClient.Do(req)
 }
 
 func (d *OnedriveSharelink) getValidDriveAccessToken(ctx context.Context) (string, error) {
@@ -515,7 +515,7 @@ func (d *OnedriveSharelink) refreshDriveContext(ctx context.Context) error {
 		return err
 	}
 	req.Header = cloneHeader(header)
-	resp, err := NewNoRedirectCLient().Do(req)
+	resp, err := d.noRedirect().Do(req)
 	if err != nil {
 		return err
 	}
@@ -536,7 +536,7 @@ func (d *OnedriveSharelink) refreshDriveContextFromRedirect(ctx context.Context,
 		return err
 	}
 	req.Header = cloneHeader(header)
-	resp, err := base.HttpClient.Do(req)
+	resp, err := base.For(d).HttpClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -622,7 +622,7 @@ func (d *OnedriveSharelink) rangeReadWithRefresh(ctx context.Context, url string
 			h = http.Header{}
 		}
 		h = http_range.ApplyRangeToHttpHeader(hr, h)
-		resp, err := net.RequestHttp(ctx, http.MethodGet, h, url)
+		resp, err := net.RequestHttpWithTransport(d.ProxyTransport(), ctx, http.MethodGet, h, url)
 		if err != nil {
 			return nil, err
 		}
@@ -687,7 +687,7 @@ func (d *OnedriveSharelink) resolveDirectDownloadURL(ctx context.Context, file m
 		req.Header = http.Header{}
 	}
 
-	resp, err := NewNoRedirectCLient().Do(req)
+	resp, err := d.noRedirect().Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -733,7 +733,7 @@ func (d *OnedriveSharelink) resolveSPItemDownloadURL(ctx context.Context, spItem
 	}
 	req.Header.Set("Accept", "application/json;odata.metadata=minimal")
 
-	resp, err := NewNoRedirectCLient().Do(req)
+	resp, err := d.noRedirect().Do(req)
 	if err != nil {
 		return "", err
 	}

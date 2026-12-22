@@ -64,7 +64,7 @@ func (d *HalalCloudOpen) put(ctx context.Context, dstDir model.Obj, fileStream m
 		if n > 0 {
 			offset += n
 			if offset == int(blockSize) {
-				uploadCid, err := postFileSlice(ctx, buffer, uploadTask.Task, uploadTask.UploadAddress, prefix, retryTimes)
+				uploadCid, err := d.postFileSlice(ctx, buffer, uploadTask.Task, uploadTask.UploadAddress, prefix, retryTimes)
 				if err != nil {
 					return nil, err
 				}
@@ -76,7 +76,7 @@ func (d *HalalCloudOpen) put(ctx context.Context, dstDir model.Obj, fileStream m
 		if err != nil {
 			if err == io.EOF {
 				if offset > 0 {
-					uploadCid, err := postFileSlice(ctx, buffer[:offset], uploadTask.Task, uploadTask.UploadAddress, prefix, retryTimes)
+					uploadCid, err := d.postFileSlice(ctx, buffer[:offset], uploadTask.Task, uploadTask.UploadAddress, prefix, retryTimes)
 					if err != nil {
 						return nil, err
 					}
@@ -87,7 +87,7 @@ func (d *HalalCloudOpen) put(ctx context.Context, dstDir model.Obj, fileStream m
 			return nil, err
 		}
 	}
-	newFile, err := makeFile(ctx, slicesList, uploadTask.Task, uploadTask.UploadAddress, retryTimes)
+	newFile, err := d.makeFile(ctx, slicesList, uploadTask.Task, uploadTask.UploadAddress, retryTimes)
 	if err != nil {
 		return nil, err
 	}
@@ -96,10 +96,10 @@ func (d *HalalCloudOpen) put(ctx context.Context, dstDir model.Obj, fileStream m
 
 }
 
-func makeFile(ctx context.Context, fileSlice []string, taskID string, uploadAddress string, retry int) (*sdkUserFile.File, error) {
+func (d *HalalCloudOpen) makeFile(ctx context.Context, fileSlice []string, taskID string, uploadAddress string, retry int) (*sdkUserFile.File, error) {
 	var lastError error = nil
 	for range retry {
-		newFile, err := doMakeFile(fileSlice, taskID, uploadAddress)
+		newFile, err := d.doMakeFile(fileSlice, taskID, uploadAddress)
 		if err == nil {
 			return newFile, nil
 		}
@@ -116,7 +116,7 @@ func makeFile(ctx context.Context, fileSlice []string, taskID string, uploadAddr
 	return nil, fmt.Errorf("mk file slice failed after %d times, error: %s", retry, lastError.Error())
 }
 
-func doMakeFile(fileSlice []string, taskID string, uploadAddress string) (*sdkUserFile.File, error) {
+func (d *HalalCloudOpen) doMakeFile(fileSlice []string, taskID string, uploadAddress string) (*sdkUserFile.File, error) {
 	accessUrl := uploadAddress + "/" + taskID
 	getTimeOut := time.Minute * 2
 	u, err := url.Parse(accessUrl)
@@ -134,7 +134,7 @@ func doMakeFile(fileSlice []string, taskID string, uploadAddress string) (*sdkUs
 		},
 		Body: io.NopCloser(bytes.NewReader(n)),
 	}
-	httpClient := http.Client{
+	httpClient := http.Client{Transport: d.ProxyTransport(),
 		Timeout: getTimeOut,
 	}
 	httpResponse, err := httpClient.Do(&httpRequest)
@@ -163,10 +163,10 @@ func doMakeFile(fileSlice []string, taskID string, uploadAddress string) (*sdkUs
 		ContentIdentity: result.ContentIdentity,
 	}, nil
 }
-func postFileSlice(ctx context.Context, fileSlice []byte, taskID string, uploadAddress string, preix cid.Prefix, retry int) (cid.Cid, error) {
+func (d *HalalCloudOpen) postFileSlice(ctx context.Context, fileSlice []byte, taskID string, uploadAddress string, preix cid.Prefix, retry int) (cid.Cid, error) {
 	var lastError error = nil
 	for range retry {
-		newCid, err := doPostFileSlice(fileSlice, taskID, uploadAddress, preix)
+		newCid, err := d.doPostFileSlice(fileSlice, taskID, uploadAddress, preix)
 		if err == nil {
 			return newCid, nil
 		}
@@ -178,7 +178,7 @@ func postFileSlice(ctx context.Context, fileSlice []byte, taskID string, uploadA
 	}
 	return cid.Undef, fmt.Errorf("upload file slice failed after %d times, error: %s", retry, lastError.Error())
 }
-func doPostFileSlice(fileSlice []byte, taskID string, uploadAddress string, preix cid.Prefix) (cid.Cid, error) {
+func (d *HalalCloudOpen) doPostFileSlice(fileSlice []byte, taskID string, uploadAddress string, preix cid.Prefix) (cid.Cid, error) {
 	// 1. sum file slice
 	newCid, err := preix.Sum(fileSlice)
 	if err != nil {
@@ -206,7 +206,7 @@ func doPostFileSlice(fileSlice []byte, taskID string, uploadAddress string, prei
 			"Accept": {"application/json"},
 		},
 	}
-	httpClient := http.Client{
+	httpClient := http.Client{Transport: d.ProxyTransport(),
 		Timeout: getTimeOut,
 	}
 	httpResponse, err := httpClient.Do(&httpRequest)

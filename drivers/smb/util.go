@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
-
 	"github.com/cloudsoda/go-smb2"
 	log "github.com/sirupsen/logrus"
 )
@@ -40,7 +40,14 @@ func (d *SMB) _initFS(ctx context.Context) error {
 			Password: d.Password,
 		},
 	}
-	s, err := dialer.Dial(ctx, d.Address)
+	conn, err := base.DialStorage(ctx, d.RequestProxy, d.Address)
+	if err != nil {
+		return err
+	}
+	s, err := dialer.DialConn(ctx, conn, d.Address)
+	if err != nil {
+		conn.Close()
+	}
 	if err != nil {
 		return err
 	}

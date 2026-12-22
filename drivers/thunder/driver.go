@@ -44,7 +44,7 @@ func (x *Thunder) Init(ctx context.Context) (err error) {
 	if x.XunLeiCommon == nil {
 		x.XunLeiCommon = &XunLeiCommon{
 			Common: &Common{
-				client: base.NewRestyClient(),
+				client: base.NewRestyClientFor(x),
 				Algorithms: []string{
 					"9uJNVj/wLmdwKrJaVj/omlQ",
 					"Oz64Lp0GigmChHMf/6TNfxx7O9PyopcczMsnf",
@@ -157,7 +157,7 @@ func (x *ThunderExpert) Init(ctx context.Context) (err error) {
 		x.identity = identity
 		x.XunLeiCommon = &XunLeiCommon{
 			Common: &Common{
-				client: base.NewRestyClient(),
+				client: base.NewRestyClientFor(x),
 
 				DeviceID: func() string {
 					if len(x.DeviceID) != 32 {
@@ -411,6 +411,7 @@ func (xc *XunLeiCommon) Put(ctx context.Context, dstDir model.Obj, file model.Fi
 	if resp.UploadType == UPLOAD_TYPE_RESUMABLE {
 		param.Endpoint = strings.TrimLeft(param.Endpoint, param.Bucket+".")
 		s, err := session.NewSession(&aws.Config{
+			HTTPClient:  xc.client.GetClient(),
 			Credentials: credentials.NewStaticCredentials(param.AccessKeyID, param.AccessKeySecret, param.SecurityToken),
 			Region:      aws.String("xunlei"),
 			Endpoint:    aws.String(param.Endpoint),

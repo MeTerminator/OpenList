@@ -370,7 +370,7 @@ func (d *ProtonDrive) executeRenameAPI(ctx context.Context, linkID string, req R
 	httpReq.Header.Set("X-Pm-Uid", d.ReusableCredential.UID)
 	httpReq.Header.Set("Authorization", "Bearer "+d.ReusableCredential.AccessToken)
 
-	client := &http.Client{}
+	client := &http.Client{Transport: d.ProxyTransport()}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("failed to execute rename request: %w", err)
@@ -434,7 +434,7 @@ func (d *ProtonDrive) executeMoveAPI(ctx context.Context, linkID string, req Mov
 	httpReq.Header.Set("X-Pm-Uid", d.ReusableCredential.UID)
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
+	client := &http.Client{Transport: d.ProxyTransport()}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("failed to execute move request: %w", err)
@@ -649,6 +649,9 @@ func (d *ProtonDrive) initClient(ctx context.Context) error {
 	clientOptions := []proton.Option{
 		proton.WithAppVersion(d.appVersion),
 		proton.WithUserAgent(d.userAgent),
+	}
+	if t := d.ProxyTransport(); t != nil {
+		clientOptions = append(clientOptions, proton.WithTransport(t))
 	}
 	manager := proton.New(clientOptions...)
 	d.c = manager.NewClient(d.ReusableCredential.UID, d.ReusableCredential.AccessToken, d.ReusableCredential.RefreshToken)

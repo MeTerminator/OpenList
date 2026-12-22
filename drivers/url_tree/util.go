@@ -33,7 +33,8 @@ import (
  * url8
  */
 // if there are no name, use the last segment of url as name
-func BuildTree(text string, headSize bool) (*Node, error) {
+func BuildTree(text string, headSize bool) (*Node, error) { return (&Urls{}).buildTree(text, headSize) }
+func (d *Urls) buildTree(text string, headSize bool) (*Node, error) {
 	var root = &Node{Level: -1, Name: "root"}
 	stack := []*Node{root}
 	for line := range strings.SplitSeq(text, "\n") {
@@ -76,7 +77,7 @@ func BuildTree(text string, headSize bool) (*Node, error) {
 		} else {
 			// if the line is a file
 			// create a new node
-			node, err := parseFileLine(line, headSize)
+			node, err := d.parseFileLine(line, headSize)
 			if err != nil {
 				return nil, err
 			}
@@ -94,7 +95,7 @@ func isFolder(line string) bool {
 
 // line definition:
 // [FileName:][FileSize:][Modified:]Url
-func parseFileLine(line string, headSize bool) (*Node, error) {
+func (d *Urls) parseFileLine(line string, headSize bool) (*Node, error) {
 	// if there is no url, it is an error
 	if !strings.Contains(line, "http://") && !strings.Contains(line, "https://") {
 		return nil, fmt.Errorf("invalid line: %s, because url is required for file", line)
@@ -138,7 +139,7 @@ func parseFileLine(line string, headSize bool) (*Node, error) {
 		node.Name = stdpath.Base(url)
 	}
 	if !haveSize && headSize {
-		size, err := getSizeFromUrl(url)
+		size, err := d.getSizeFromUrl(url)
 		if err != nil {
 			log.Errorf("get size from url error: %s", err)
 		} else {
@@ -175,8 +176,8 @@ func nodeToObj(node *Node, path string) (model.Obj, error) {
 	}, nil
 }
 
-func getSizeFromUrl(url string) (int64, error) {
-	res, err := base.RestyClient.R().SetDoNotParseResponse(true).Head(url)
+func (d *Urls) getSizeFromUrl(url string) (int64, error) {
+	res, err := base.For(d).RestyClient.R().SetDoNotParseResponse(true).Head(url)
 	if err != nil {
 		return 0, err
 	}

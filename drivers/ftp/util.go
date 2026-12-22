@@ -3,8 +3,10 @@ package ftp
 import (
 	"context"
 	"fmt"
+	"net"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/jlaffaye/ftp"
 )
@@ -30,7 +32,13 @@ func (d *FTP) login() error {
 }
 
 func (d *FTP) _login(ctx context.Context) (*ftp.ServerConn, error) {
-	conn, err := ftp.Dial(d.Address, ftp.DialWithShutTimeout(10*time.Second), ftp.DialWithContext(ctx))
+	opts := []ftp.DialOption{ftp.DialWithShutTimeout(10 * time.Second), ftp.DialWithContext(ctx)}
+	if d.RequestProxy != "" {
+		opts = append(opts, ftp.DialWithDialFunc(func(_, addr string) (net.Conn, error) {
+			return base.DialStorage(context.Background(), d.RequestProxy, addr)
+		}))
+	}
+	conn, err := ftp.Dial(d.Address, opts...)
 	if err != nil {
 		return nil, err
 	}

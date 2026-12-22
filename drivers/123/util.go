@@ -2,42 +2,41 @@ package _123
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
-	"math"
-	"math/rand"
+	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/go-resty/resty/v2"
-	jsoniter "github.com/json-iterator/go"
 	log "github.com/sirupsen/logrus"
 )
 
 // do others that not defined in Driver interface
 
 const (
-	Api              = "https://yun.123pan.com/api"
-	AApi             = "https://yun.123pan.com/a/api"
-	BApi             = "https://yun.123pan.com/b/api"
-	LoginApi         = "https://login.123pan.com/api"
+	// API routes and client profiles track 123panNextGen/123pan @ 8db61f0.
+	Host             = "https://www.123pan.cn"
+	FallbackHost     = "https://api.123278.com"
+	Api              = Host + "/api"
+	AApi             = Host + "/a/api"
+	BApi             = Host + "/b/api"
+	CopyAPI          = BApi + "/restful/goapi/v1/file/copy"
 	MainApi          = BApi
-	SignIn           = LoginApi + "/user/sign_in"
+	SignIn           = BApi + "/user/sign_in"
 	Logout           = MainApi + "/user/logout"
 	UserInfo         = MainApi + "/user/info"
-	FileList         = MainApi + "/file/list/new"
-	DownloadInfo     = MainApi + "/file/download_info"
-	Mkdir            = MainApi + "/file/upload_request"
+	FileList         = Api + "/file/list/new"
+	DownloadInfo     = AApi + "/file/download_info"
+	Mkdir            = AApi + "/file/upload_request"
 	Move             = MainApi + "/file/mod_pid"
-	Rename           = MainApi + "/file/rename"
-	Trash            = MainApi + "/file/trash"
+	Rename           = AApi + "/file/rename"
+	Trash            = AApi + "/file/trash"
 	UploadRequest    = MainApi + "/file/upload_request"
 	UploadComplete   = MainApi + "/file/upload_complete"
 	S3PreSignedUrls  = MainApi + "/file/s3_repare_upload_parts_batch"
@@ -45,205 +44,130 @@ const (
 	UploadCompleteV2 = MainApi + "/file/upload_complete/v2"
 	S3Complete       = MainApi + "/file/s3_complete_multipart_upload"
 
-	OfflineResolve    = MainApi + "/v2/offline_download/task/resolve"
-	OfflineSubmit     = MainApi + "/v2/offline_download/task/submit"
+	OfflineResolve    = FallbackHost + "/b/api/v2/offline_download/task/resolve"
+	OfflineSubmit     = FallbackHost + "/b/api/v2/offline_download/task/submit"
 	OfflineTaskList   = MainApi + "/offline_download/task/list"
 	OfflineTaskDelete = MainApi + "/offline_download/task/delete"
-	// AuthKeySalt      = "8-8D$sL8gPjom7bk#cY"
 )
 
 var ErrOfflineTaskNotFound = errors.New("offline task not found")
 
-func signPath(path string, os string, version string) (k string, v string) {
-	table := []byte{'a', 'd', 'e', 'f', 'g', 'h', 'l', 'm', 'y', 'i', 'j', 'n', 'o', 'p', 'k', 'q', 'r', 's', 't', 'u', 'b', 'c', 'v', 'w', 's', 'z'}
-	random := fmt.Sprintf("%.f", math.Round(1e7*rand.Float64()))
-	now := time.Now().In(time.FixedZone("CST", 8*3600))
-	timestamp := fmt.Sprint(now.Unix())
-	nowStr := []byte(now.Format("200601021504"))
-	for i := 0; i < len(nowStr); i++ {
-		nowStr[i] = table[nowStr[i]-48]
+func (d *Pan123) headers() map[string]string {
+	if d.Platform == "web" {
+		return map[string]string{"platform": "web", "app-version": "3", "user-agent": base.UserAgentNT, "origin": Host, "referer": Host + "/"}
 	}
-	timeSign := fmt.Sprint(crc32.ChecksumIEEE(nowStr))
-	data := strings.Join([]string{timestamp, random, path, os, version, timeSign}, "|")
-	dataSign := fmt.Sprint(crc32.ChecksumIEEE([]byte(data)))
-	return timeSign, strings.Join([]string{timestamp, random, dataSign}, "-")
+	return map[string]string{"platform": "android", "devicename": "Xiaomi", "app-version": "61", "x-app-version": "2.4.0", "user-agent": "123pan/v2.4.0(Android;Xiaomi)"}
 }
 
-func GetApi(rawUrl string) string {
-	u, _ := url.Parse(rawUrl)
-	query := u.Query()
-	query.Add(signPath(u.Path, "web", "3"))
-	u.RawQuery = query.Encode()
-	return u.String()
+// Retry a connection failure on the alternate API host. Never replay a
+// mutation on an ambiguous read timeout or after an HTTP response.
+func (d *Pan123) execute(client *resty.Client, endpoint, method string, callback base.ReqCallback, token string) ([]byte, error) {
+	if d.fallback.Load() && strings.HasPrefix(endpoint, Host+"/") {
+		endpoint = FallbackHost + strings.TrimPrefix(endpoint, Host)
+	}
+	if method != http.MethodGet {
+		client = client.Clone().SetRetryCount(0)
+	}
+	for {
+		req := client.R().SetHeaders(d.headers())
+		if token != "" {
+			req.SetAuthToken(token)
+		}
+		if callback != nil {
+			callback(req)
+		}
+		res, err := req.Execute(method, endpoint)
+		if err == nil {
+			if strings.HasPrefix(endpoint, FallbackHost+"/") && !strings.Contains(endpoint, "/offline_download/") {
+				d.fallback.Store(true)
+			}
+			if res.StatusCode() != 401 && !res.IsSuccess() {
+				return nil, fmt.Errorf("123Pan HTTP %d", res.StatusCode())
+			}
+			if res.StatusCode() == 401 {
+				return []byte(`{"code":401}`), nil
+			}
+			return res.Body(), nil
+		}
+		var op *net.OpError
+		if req.Context().Err() != nil || !strings.HasPrefix(endpoint, Host+"/") || !errors.As(err, &op) || op.Op != "dial" {
+			return nil, err
+		}
+		endpoint = FallbackHost + strings.TrimPrefix(endpoint, Host)
+	}
 }
 
-//func GetApi(url string) string {
-//	vm := js.New()
-//	vm.Set("url", url[22:])
-//	r, err := vm.RunString(`
-//	(function(e){
-//        function A(t, e) {
-//            e = 1 < arguments.length && void 0 !== e ? e : 10;
-//            for (var n = function() {
-//                for (var t = [], e = 0; e < 256; e++) {
-//                    for (var n = e, r = 0; r < 8; r++)
-//                        n = 1 & n ? 3988292384 ^ n >>> 1 : n >>> 1;
-//                    t[e] = n
-//                }
-//                return t
-//            }(), r = function(t) {
-//                t = t.replace(/\\r\\n/g, "\\n");
-//                for (var e = "", n = 0; n < t.length; n++) {
-//                    var r = t.charCodeAt(n);
-//                    r < 128 ? e += String.fromCharCode(r) : e = 127 < r && r < 2048 ? (e += String.fromCharCode(r >> 6 | 192)) + String.fromCharCode(63 & r | 128) : (e = (e += String.fromCharCode(r >> 12 | 224)) + String.fromCharCode(r >> 6 & 63 | 128)) + String.fromCharCode(63 & r | 128)
-//                }
-//                return e
-//            }(t), a = -1, i = 0; i < r.length; i++)
-//                a = a >>> 8 ^ n[255 & (a ^ r.charCodeAt(i))];
-//            return (a = (-1 ^ a) >>> 0).toString(e)
-//        }
-//
-//	   function v(t) {
-//	       return (v = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(t) {
-//	                   return typeof t
-//	               }
-//	               : function(t) {
-//	                   return t && "function" == typeof Symbol && t.constructor === Symbol && t !== Symbol.prototype ? "symbol" : typeof t
-//	               }
-//	       )(t)
-//	   }
-//
-//		for (p in a = Math.round(1e7 * Math.random()),
-//		o = Math.round(((new Date).getTime() + 60 * (new Date).getTimezoneOffset() * 1e3 + 288e5) / 1e3).toString(),
-//		m = ["a", "d", "e", "f", "g", "h", "l", "m", "y", "i", "j", "n", "o", "p", "k", "q", "r", "s", "t", "u", "b", "c", "v", "w", "s", "z"],
-//		u = function(t, e, n) {
-//			var r;
-//			n = 2 < arguments.length && void 0 !== n ? n : 8;
-//			return 0 === arguments.length ? null : (r = "object" === v(t) ? t : (10 === "".concat(t).length && (t = 1e3 * Number.parseInt(t)),
-//			new Date(t)),
-//			t += 6e4 * new Date(t).getTimezoneOffset(),
-//			{
-//				y: (r = new Date(t + 36e5 * n)).getFullYear(),
-//				m: r.getMonth() + 1 < 10 ? "0".concat(r.getMonth() + 1) : r.getMonth() + 1,
-//				d: r.getDate() < 10 ? "0".concat(r.getDate()) : r.getDate(),
-//				h: r.getHours() < 10 ? "0".concat(r.getHours()) : r.getHours(),
-//				f: r.getMinutes() < 10 ? "0".concat(r.getMinutes()) : r.getMinutes()
-//			})
-//		}(o),
-//		h = u.y,
-//		g = u.m,
-//		l = u.d,
-//		c = u.h,
-//		u = u.f,
-//		d = [h, g, l, c, u].join(""),
-//		f = [],
-//		d)
-//			f.push(m[Number(d[p])]);
-//		return h = A(f.join("")),
-//		g = A("".concat(o, "|").concat(a, "|").concat(e, "|").concat("web", "|").concat("3", "|").concat(h)),
-//		"".concat(h, "=").concat(o, "-").concat(a, "-").concat(g);
-//	})(url)
-//	   `)
-//	if err != nil {
-//		fmt.Println(err)
-//		return url
-//	}
-//	v, _ := r.Export().(string)
-//	return url + "?" + v
-//}
-
-func (d *Pan123) login() error {
-	var body base.Json
+func (d *Pan123) login(ctx context.Context) error {
+	body := base.Json{"type": 1, "passport": d.Username, "password": d.Password}
 	if utils.IsEmailFormat(d.Username) {
-		body = base.Json{
-			"mail":     d.Username,
-			"password": d.Password,
-			"type":     2,
-		}
-	} else {
-		body = base.Json{
-			"passport": d.Username,
-			"password": d.Password,
-			"remember": true,
-		}
+		body = base.Json{"type": 2, "mail": d.Username, "password": d.Password}
 	}
-	res, err := base.RestyClient.R().
-		SetHeaders(map[string]string{
-			"origin":      "https://yun.123pan.com",
-			"referer":     "https://yun.123pan.com/",
-			"user-agent":  "Dart/2.19(dart:io)-openlist",
-			"platform":    "web",
-			"app-version": "3",
-			//"user-agent":  base.UserAgent,
-		}).
-		SetBody(body).Post(SignIn)
+	raw, err := d.execute(base.For(d).RestyClient, SignIn, http.MethodPost, func(r *resty.Request) { r.SetContext(ctx).SetBody(body) }, "")
 	if err != nil {
 		return err
 	}
-	if utils.Json.Get(res.Body(), "code").ToInt() != 200 {
-		err = fmt.Errorf("%s", utils.Json.Get(res.Body(), "message").ToString())
-	} else {
-		d.AccessToken = utils.Json.Get(res.Body(), "data", "token").ToString()
+	var reply struct {
+		Code    int
+		Message string
+		Data    struct{ Token string }
 	}
-	return err
+	if err = json.Unmarshal(raw, &reply); err != nil {
+		return err
+	}
+	if reply.Code != 200 || reply.Data.Token == "" {
+		return fmt.Errorf("123Pan login (%d): %s", reply.Code, reply.Message)
+	}
+	d.AccessToken = reply.Data.Token
+	return nil
 }
 
-//func authKey(reqUrl string) (*string, error) {
-//	reqURL, err := url.Parse(reqUrl)
-//	if err != nil {
-//		return nil, err
-//	}
-//
-//	nowUnix := time.Now().Unix()
-//	random := rand.Intn(0x989680)
-//
-//	p4 := fmt.Sprintf("%d|%d|%s|%s|%s|%s", nowUnix, random, reqURL.Path, "web", "3", AuthKeySalt)
-//	authKey := fmt.Sprintf("%d-%d-%x", nowUnix, random, md5.Sum([]byte(p4)))
-//	return &authKey, nil
-//}
-
-func (d *Pan123) Request(url string, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
-	isRetry := false
-do:
-	req := base.RestyClient.R()
-	req.SetHeaders(map[string]string{
-		"origin":        "https://yun.123pan.com",
-		"referer":       "https://yun.123pan.com/",
-		"authorization": "Bearer " + d.AccessToken,
-		"user-agent":    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) openlist-client",
-		"platform":      d.Platform,
-		"app-version":   "3",
-		//"user-agent":    base.UserAgent,
-	})
-	if callback != nil {
-		callback(req)
-	}
-	if resp != nil {
-		req.SetResult(resp)
-	}
-	//authKey, err := authKey(url)
-	//if err != nil {
-	//	return nil, err
-	//}
-	//req.SetQueryParam("auth-key", *authKey)
-	res, err := req.Execute(method, GetApi(url))
-	if err != nil {
-		return nil, err
-	}
-	body := res.Body()
-	code := utils.Json.Get(body, "code").ToInt()
-	if code != 0 {
-		if !isRetry && code == 401 {
-			err := d.login()
-			if err != nil {
-				return nil, err
+func (d *Pan123) Request(endpoint, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
+	return d.RequestWithClient(base.For(d).RestyClient, endpoint, method, callback, resp)
+}
+func (d *Pan123) RequestWithClient(client *resty.Client, endpoint, method string, callback base.ReqCallback, resp interface{}) ([]byte, error) {
+	var ctx context.Context
+	for attempt := 0; ; attempt++ {
+		d.authMu.Lock()
+		token := d.AccessToken
+		d.authMu.Unlock()
+		body, err := d.execute(client, endpoint, method, func(r *resty.Request) {
+			if callback != nil {
+				callback(r)
 			}
-			isRetry = true
-			goto do
+			ctx = r.Context()
+		}, token)
+		if err != nil {
+			return nil, err
 		}
-		return nil, errors.New(jsoniter.Get(body, "message").ToString())
+		var reply struct {
+			Code    *int
+			Message string
+		}
+		if err = json.Unmarshal(body, &reply); err != nil {
+			return nil, err
+		}
+		if reply.Code == nil {
+			return nil, errors.New("123Pan response missing code")
+		}
+		code := *reply.Code
+		if code == 0 {
+			if resp != nil {
+				err = utils.Json.Unmarshal(body, resp)
+			}
+			return body, err
+		}
+		if attempt > 0 || (code != 401 && code != 2) {
+			return nil, fmt.Errorf("123Pan API (%d): %s", code, reply.Message)
+		}
+		d.authMu.Lock()
+		if d.AccessToken == token {
+			err = d.login(ctx)
+		}
+		d.authMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 	}
-	return body, nil
 }
 
 func (d *Pan123) OfflineDownload(ctx context.Context, uri string, dstDir model.Obj) (int64, error) {
@@ -376,17 +300,14 @@ func (d *Pan123) getFiles(ctx context.Context, parentId string, name string) ([]
 			"SearchData":           "",
 			"Page":                 strconv.Itoa(page),
 			"OnlyLookAbnormalFile": "0",
-			"event":                "homeListFile",
-			"operateType":          "4",
-			"inDirectSpace":        "false",
 		}
-		_res, err := d.Request(FileList, http.MethodGet, func(req *resty.Request) {
-			req.SetQueryParams(query)
+		_, err := d.Request(FileList, http.MethodGet, func(req *resty.Request) {
+			req.SetContext(ctx).SetQueryParams(query)
 		}, &resp)
 		if err != nil {
 			return nil, err
 		}
-		log.Debug(string(_res))
+
 		page++
 		res = append(res, resp.Data.InfoList...)
 		total = resp.Data.Total

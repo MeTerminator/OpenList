@@ -15,3 +15,20 @@ func TestDriverItemsMap(t *testing.T) {
 		t.Errorf("expected driverInfoMap not empty, but got empty")
 	}
 }
+
+func TestRequestProxyAvailableForEveryDriver(t *testing.T) {
+	for name, info := range op.GetDriverInfoMap() {
+		count := 0
+		for _, item := range info.Common {
+			if item.Name == "request_proxy" {
+				count++
+				if item.Required || item.Default != "" {
+					t.Errorf("%s: proxy must be optional", name)
+				}
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s: got %d request proxy fields", name, count)
+		}
+	}
+}

@@ -48,6 +48,9 @@ func (d *Wopan) GetAddition() driver.Additional {
 
 func (d *Wopan) Init(ctx context.Context) error {
 	d.client = wopan.DefaultWithRefreshToken(d.RefreshToken)
+	if d.RequestClients != nil {
+		d.client.SetHttpClient(d.RequestClients.HttpClient)
+	}
 	d.client.SetAccessToken(d.AccessToken)
 	d.client.OnRefreshToken(d.onTokenRefreshed)
 	return d.initClient(ctx)

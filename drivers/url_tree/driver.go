@@ -31,7 +31,7 @@ func (d *Urls) GetAddition() driver.Additional {
 }
 
 func (d *Urls) Init(ctx context.Context) error {
-	node, err := BuildTree(d.UrlStructure, d.HeadSize)
+	node, err := d.buildTree(d.UrlStructure, d.HeadSize)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func (d *Urls) PutURL(ctx context.Context, dstDir model.Obj, name, url string) (
 	}
 	dirNode.Children = append(dirNode.Children, newNode)
 	if d.HeadSize {
-		size, err := getSizeFromUrl(url)
+		size, err := d.getSizeFromUrl(url)
 		if err != nil {
 			log.Errorf("get size from url error: %s", err)
 		} else {
@@ -259,7 +259,7 @@ func (d *Urls) Put(ctx context.Context, dstDir model.Obj, stream model.FileStrea
 	if node.isFile() {
 		return errs.NotFolder
 	}
-	file, err := parseFileLine(stream.GetName(), d.HeadSize)
+	file, err := d.parseFileLine(stream.GetName(), d.HeadSize)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/webdav/odrvcookie"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -18,12 +19,17 @@ func (d *WebDav) isSharepoint() bool {
 
 func (d *WebDav) setClient() error {
 	c := gowebdav.NewClient(d.Address, d.Username, d.Password)
-	c.SetTransport(&http.Transport{
+	transport := &http.Transport{
 		Proxy:           http.ProxyFromEnvironment,
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: d.TlsInsecureSkipVerify},
-	})
+	}
+	if d.RequestProxy != "" {
+		proxy, _ := url.Parse(d.RequestProxy)
+		transport.Proxy = http.ProxyURL(proxy)
+	}
+	c.SetTransport(transport)
 	if d.isSharepoint() {
-		cookie, err := odrvcookie.GetCookie(d.Username, d.Password, d.Address)
+		cookie, err := odrvcookie.GetCookie(d.Username, d.Password, d.Address, d.ProxyTransport())
 		if err == nil {
 			c.SetInterceptor(func(method string, rq *http.Request) {
 				rq.Header.Del("Authorization")

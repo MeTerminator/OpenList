@@ -456,6 +456,9 @@ func (d *BaiduNetdisk) uploadSlice(ctx context.Context, uploadUrl string, params
 	req.ContentLength = int64(b.Len()) + file.Size()
 
 	client := net.NewHttpClient()
+	if t := d.ProxyTransport(); t != nil {
+		client.Transport = t
+	}
 	if d.UploadSliceTimeout > 0 {
 		client.Timeout = time.Second * time.Duration(d.UploadSliceTimeout)
 	} else {

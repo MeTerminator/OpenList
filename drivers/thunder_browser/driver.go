@@ -58,7 +58,7 @@ func (x *ThunderBrowser) Init(ctx context.Context) (err error) {
 	if x.XunLeiBrowserCommon == nil {
 		x.XunLeiBrowserCommon = &XunLeiBrowserCommon{
 			Common: &Common{
-				client:            base.NewRestyClient(),
+				client:            base.NewRestyClientFor(x),
 				Algorithms:        Algorithms,
 				DeviceID:          utils.GetMD5EncodeStr(x.Username + x.Password),
 				ClientID:          ClientID,
@@ -179,7 +179,7 @@ func (x *ThunderBrowserExpert) Init(ctx context.Context) (err error) {
 		x.identity = identity
 		x.XunLeiBrowserCommon = &XunLeiBrowserCommon{
 			Common: &Common{
-				client: base.NewRestyClient(),
+				client: base.NewRestyClientFor(x),
 				DeviceID: func() string {
 					if len(x.DeviceID) != 32 {
 						if x.LoginType == "user" {
@@ -525,6 +525,7 @@ func (xc *XunLeiBrowserCommon) Put(ctx context.Context, dstDir model.Obj, stream
 	if resp.UploadType == UPLOAD_TYPE_RESUMABLE {
 		param.Endpoint = strings.TrimLeft(param.Endpoint, param.Bucket+".")
 		s, err := session.NewSession(&aws.Config{
+			HTTPClient:  xc.client.GetClient(),
 			Credentials: credentials.NewStaticCredentials(param.AccessKeyID, param.AccessKeySecret, param.SecurityToken),
 			Region:      aws.String("xunlei"),
 			Endpoint:    aws.String(param.Endpoint),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
@@ -19,7 +20,8 @@ type LanZou struct {
 	uid string
 	vei string
 
-	flag atomic.Int32
+	flag     atomic.Int32
+	upClient *resty.Client
 }
 
 func (d *LanZou) Config() driver.Config {
@@ -31,6 +33,7 @@ func (d *LanZou) GetAddition() driver.Additional {
 }
 
 func (d *LanZou) Init(ctx context.Context) (err error) {
+	d.upClient = base.NewRestyClientFor(d).SetTimeout(120 * time.Second)
 	if d.UserAgent == "" {
 		d.UserAgent = base.UserAgentNT
 	}

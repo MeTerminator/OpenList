@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 )
 
 const (
@@ -108,7 +110,7 @@ func (d *CtFile) post(ctx context.Context, path string, body map[string]any) (ma
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", d.ua())
 
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := base.DefaultHTTPFor(d).Do(req)
 		if err != nil {
 			lastErr = err
 			continue
@@ -505,7 +507,7 @@ func (d *CtFile) multipartUpload(ctx context.Context, uploadURL, fileName string
 		_ = pw.Close()
 	}()
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := base.DefaultHTTPFor(d).Do(req)
 	if err != nil {
 		_ = pr.CloseWithError(err)
 		return err

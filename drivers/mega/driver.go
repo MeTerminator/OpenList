@@ -37,6 +37,9 @@ func (d *Mega) GetAddition() driver.Additional {
 func (d *Mega) Init(ctx context.Context) error {
 	var twoFACode = d.TwoFACode
 	d.c = mega.New()
+	if d.RequestClients != nil {
+		d.c.SetClient(d.RequestClients.HttpClient)
+	}
 	if d.TwoFASecret != "" {
 		code, err := totp.GenerateCode(d.TwoFASecret, time.Now())
 		if err != nil {

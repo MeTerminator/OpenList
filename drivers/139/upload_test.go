@@ -100,7 +100,7 @@ func TestPutPersonalPartDistinguishesExpiredAndDenied(t *testing.T) {
 			}))
 			defer server.Close()
 			useUploadTestClient(t, server.Client())
-			err := putPersonalPart(context.Background(), server.URL, 1, strings.NewReader("x"))
+			err := (&Yun139{}).putPersonalPart(context.Background(), server.URL, 1, strings.NewReader("x"))
 			if err == nil || (err == errUploadURLExpired) != tt.expired {
 				t.Fatalf("got %v, want expired = %t", err, tt.expired)
 			}

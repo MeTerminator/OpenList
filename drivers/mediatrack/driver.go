@@ -80,7 +80,7 @@ func (d *MediaTrack) Link(ctx context.Context, file model.Obj, args model.LinkAr
 	}
 	token := utils.Json.Get(body, "data", "token").ToString()
 	url = "https://kayn.api.mediatrack.cn/v1/download/redirect?token=" + token
-	res, err := base.NoRedirectClient.R().Get(url)
+	res, err := base.For(d).NoRedirectClient.R().Get(url)
 	if err != nil {
 		return nil, err
 	}
@@ -172,6 +172,7 @@ func (d *MediaTrack) Put(ctx context.Context, dstDir model.Obj, file model.FileS
 	}
 	credential := resp.Data.Credentials
 	cfg := &aws.Config{
+		HTTPClient:  base.For(d).HttpClient,
 		Credentials: credentials.NewStaticCredentials(credential.TmpSecretID, credential.TmpSecretKey, credential.Token),
 		Region:      &resp.Data.Region,
 		Endpoint:    aws.String("cos.accelerate.myqcloud.com"),

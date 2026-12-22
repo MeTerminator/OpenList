@@ -36,6 +36,9 @@ func (d *USS) Init(ctx context.Context) error {
 		Operator: d.OperatorName,
 		Password: d.OperatorPassword,
 	})
+	if d.RequestClients != nil {
+		d.client.SetHTTPClient(d.RequestClients.HttpClient)
+	}
 	return nil
 }
 

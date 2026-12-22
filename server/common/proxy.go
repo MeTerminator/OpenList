@@ -48,7 +48,7 @@ func Proxy(w http.ResponseWriter, r *http.Request, link *model.Link, file model.
 
 	//transparent proxy
 	header := net.ProcessHeader(r.Header, link.Header)
-	res, err := net.RequestHttp(r.Context(), r.Method, header, link.URL)
+	res, err := net.RequestHttpWithTransport(link.Transport, r.Context(), r.Method, header, link.URL)
 	if err != nil {
 		return err
 	}

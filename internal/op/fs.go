@@ -272,6 +272,9 @@ func Link(ctx context.Context, storage driver.Driver, path string, args model.Li
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed get link")
 		}
+		if link != nil && storage.GetStorage().RequestClients != nil {
+			link.Transport = storage.GetStorage().ProxyTransport()
+		}
 		ol, err := admitLink(link, file)
 		if err != nil {
 			return nil, err

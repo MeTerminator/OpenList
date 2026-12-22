@@ -1,10 +1,12 @@
 package sftp
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/pkg/singleflight"
 	"github.com/pkg/sftp"
 	log "github.com/sirupsen/logrus"
@@ -42,10 +44,20 @@ func (d *SFTP) _initClient() error {
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
 	}
-	conn, err := ssh.Dial("tcp", d.Address, config)
+	ctx, cancel := context.WithTimeout(context.Background(), config.Timeout)
+	defer cancel()
+	raw, err := base.DialStorage(ctx, d.RequestProxy, d.Address)
 	if err != nil {
 		return err
 	}
+	raw.SetDeadline(time.Now().Add(config.Timeout))
+	client, chans, reqs, err := ssh.NewClientConn(raw, d.Address, config)
+	if err != nil {
+		raw.Close()
+		return err
+	}
+	raw.SetDeadline(time.Time{})
+	conn := ssh.NewClient(client, chans, reqs)
 	d.client, err = sftp.NewClient(conn)
 	if err == nil {
 		d.clientConnectionError = nil

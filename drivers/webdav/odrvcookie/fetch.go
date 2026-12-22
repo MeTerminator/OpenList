@@ -19,9 +19,10 @@ import (
 // CookieAuth hold the authentication information
 // These are username and password as well as the authentication endpoint
 type CookieAuth struct {
-	user     string
-	pass     string
-	endpoint string
+	transport http.RoundTripper
+	user      string
+	pass      string
+	endpoint  string
 }
 
 // CookieResponse contains the requested cookies
@@ -117,7 +118,7 @@ func (ca *CookieAuth) getSPCookie(conf *SuccessResponse) (CookieResponse, error)
 	}
 
 	client := &http.Client{
-		Jar: jar,
+		Jar: jar, Transport: ca.transport,
 	}
 
 	// Send the previously acquired Token as a Post parameter
@@ -186,6 +187,9 @@ func (ca *CookieAuth) getSPToken() (*SuccessResponse, error) {
 	}
 
 	client := base.HttpClient
+	if ca.transport != nil {
+		client = &http.Client{Transport: ca.transport}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
