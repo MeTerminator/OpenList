@@ -55,11 +55,14 @@ func (d *Pan123) RapidUploadByHashes(ctx context.Context, dstDir model.Obj, req 
 	if err != nil {
 		return nil, err
 	}
-	// reuse=true 或未返回上传 Key 均视为秒传成功
-	if !resp.Data.Reuse && resp.Data.Key != "" {
+	// An empty upload key alone does not prove that the cloud reused the file.
+	if !resp.Data.Reuse {
 		return nil, errs.ErrHashMismatch
 	}
 
+	if resp.Data.FileId == 0 {
+		resp.Data.FileId = resp.Data.Info.FileId
+	}
 	return &model.ObjThumb{
 		Object: model.Object{
 			ID:       strconv.FormatInt(resp.Data.FileId, 10),

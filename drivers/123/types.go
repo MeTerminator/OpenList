@@ -111,9 +111,12 @@ type UploadResp struct {
 		SessionToken    string `json:"SessionToken"`
 		FileId          int64  `json:"FileId"`
 		Reuse           bool   `json:"Reuse"`
-		EndPoint        string `json:"EndPoint"`
-		StorageNode     string `json:"StorageNode"`
-		UploadId        string `json:"UploadId"`
+		Info            struct {
+			FileId int64 `json:"FileId"`
+		} `json:"Info"`
+		EndPoint    string `json:"EndPoint"`
+		StorageNode string `json:"StorageNode"`
+		UploadId    string `json:"UploadId"`
 	} `json:"data"`
 }
 

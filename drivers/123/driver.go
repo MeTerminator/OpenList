@@ -233,8 +233,11 @@ func (d *Pan123) Put(ctx context.Context, dstDir model.Obj, file model.FileStrea
 		return err
 	}
 
-	if resp.Data.Reuse || resp.Data.Key == "" {
+	if resp.Data.Reuse {
 		return nil
+	}
+	if resp.Data.Key == "" {
+		return fmt.Errorf("123Pan upload response missing upload key")
 	}
 	if resp.Data.AccessKeyId == "" || resp.Data.SecretAccessKey == "" || resp.Data.SessionToken == "" {
 		err = d.newUpload(ctx, &resp, file, up)
