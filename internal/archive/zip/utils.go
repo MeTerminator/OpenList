@@ -1,20 +1,14 @@
 package zip
 
 import (
-	"bytes"
 	"io"
 	"io/fs"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/KirCute/zip"
 	"github.com/OpenListTeam/OpenList/v4/internal/archive/tool"
-	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
-	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
-	"golang.org/x/text/encoding/ianaindex"
-	"golang.org/x/text/transform"
 )
 
 type WrapReader struct {
@@ -29,25 +23,16 @@ func (r *WrapReader) Files() []tool.SubFile {
 	return ret
 }
 
-type WrapFileInfo struct {
-	fs.FileInfo
-	efs bool
-}
-
-func (f *WrapFileInfo) Name() string {
-	return decodeName(f.FileInfo.Name(), f.efs)
-}
-
 type WrapFile struct {
 	f *zip.File
 }
 
 func (f *WrapFile) Name() string {
-	return decodeName(f.f.Name, isEFS(f.f.Flags))
+	return f.f.Name
 }
 
 func (f *WrapFile) FileInfo() fs.FileInfo {
-	return &WrapFileInfo{FileInfo: f.f.FileInfo(), efs: isEFS(f.f.Flags)}
+	return f.f.FileInfo()
 }
 
 func (f *WrapFile) Open() (io.ReadCloser, error) {
@@ -71,6 +56,15 @@ func makePart(ss *stream.SeekableStream) (zip.SizeReaderAt, error) {
 }
 
 func (z *Zip) getReader(ss []*stream.SeekableStream) (*zip.Reader, error) {
+	reader, err := z.openReader(ss)
+	if err != nil {
+		return nil, err
+	}
+	normalizeNames(reader.File)
+	return reader, nil
+}
+
+func (z *Zip) openReader(ss []*stream.SeekableStream) (*zip.Reader, error) {
 	if len(ss) > 1 && z.traditionalSecondPartRegExp.MatchString(ss[1].GetName()) {
 		ss = append(ss[1:], ss[0])
 		ras := make([]zip.SizeReaderAt, 0, len(ss))
@@ -96,23 +90,6 @@ func filterPassword(err error) error {
 		return errs.WrongArchivePassword
 	}
 	return err
-}
-
-func decodeName(name string, efs bool) string {
-	if efs {
-		return name
-	}
-	if utf8.ValidString(name) {
-		return name
-	}
-	enc, err := ianaindex.IANA.Encoding(setting.GetStr(conf.NonEFSZipEncoding))
-	if err != nil {
-		return name
-	}
-	i := bytes.NewReader([]byte(name))
-	decoder := transform.NewReader(i, enc.NewDecoder())
-	content, _ := io.ReadAll(decoder)
-	return string(content)
 }
 
 func isEFS(flags uint16) bool {

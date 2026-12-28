@@ -63,7 +63,7 @@ func (z *Zip) List(ss []*stream.SeekableStream, args model.ArchiveInnerArgs) ([]
 				_ = rc.Close()
 				passVerified = true
 			}
-			name := strings.TrimSuffix(decodeName(file.Name, isEFS(file.Flags)), "/")
+			name := strings.TrimSuffix(file.Name, "/")
 			if strings.Contains(name, "/") {
 				// 有些压缩包不压缩第一个文件夹
 				strs := strings.Split(name, "/")
@@ -76,7 +76,7 @@ func (z *Zip) List(ss []*stream.SeekableStream, args model.ArchiveInnerArgs) ([]
 				}
 				continue
 			}
-			ret = append(ret, tool.MakeModelObj(&WrapFileInfo{FileInfo: file.FileInfo(), efs: isEFS(file.Flags)}))
+			ret = append(ret, tool.MakeModelObj(file.FileInfo()))
 		}
 		if len(ret) == 0 && dir != nil {
 			ret = append(ret, dir)
@@ -87,13 +87,13 @@ func (z *Zip) List(ss []*stream.SeekableStream, args model.ArchiveInnerArgs) ([]
 		ret := make([]model.Obj, 0)
 		exist := false
 		for _, file := range zipReader.File {
-			name := decodeName(file.Name, isEFS(file.Flags))
+			name := file.Name
 			dir := stdpath.Dir(strings.TrimSuffix(name, "/")) + "/"
 			if dir != innerPath {
 				continue
 			}
 			exist = true
-			ret = append(ret, tool.MakeModelObj(&WrapFileInfo{file.FileInfo(), isEFS(file.Flags)}))
+			ret = append(ret, tool.MakeModelObj(file.FileInfo()))
 		}
 		if !exist {
 			return nil, errs.ObjectNotFound
@@ -109,7 +109,7 @@ func (z *Zip) Extract(ss []*stream.SeekableStream, args model.ArchiveInnerArgs) 
 	}
 	innerPath := strings.TrimPrefix(args.InnerPath, "/")
 	for _, file := range zipReader.File {
-		if decodeName(file.Name, isEFS(file.Flags)) == innerPath {
+		if file.Name == innerPath {
 			if file.IsEncrypted() {
 				file.SetPassword(args.Password)
 			}
