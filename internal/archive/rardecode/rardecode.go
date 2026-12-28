@@ -17,12 +17,13 @@ import (
 type RarDecoder struct{}
 
 func (RarDecoder) AcceptedExtensions() []string {
-	return []string{".rar"}
+	return nil
 }
 
 func (RarDecoder) AcceptedMultipartExtensions() map[string]tool.MultipartExtension {
 	return map[string]tool.MultipartExtension{
-		".part1.rar": {PartFileFormat: regexp.MustCompile(`^.*\.part(\d+)\.rar$`), SecondPartIndex: 2},
+		".rar":       {PartFileFormat: regexp.MustCompile(`(?i)^\.r(\d{2})$`), SecondPartIndex: 0},
+		".part1.rar": {PartFileFormat: regexp.MustCompile(`(?i)^\.part(\d+)\.rar$`), SecondPartIndex: 2},
 	}
 }
 

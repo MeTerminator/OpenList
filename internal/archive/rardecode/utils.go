@@ -57,39 +57,39 @@ func (v *VolumeFile) Close() error {
 
 type VolumeFs struct {
 	parts map[string]*VolumeFile
+	last  string
 }
 
 func (v *VolumeFs) Open(name string) (fs.File, error) {
 	file, ok := v.parts[name]
 	if !ok {
-		return nil, fs.ErrNotExist
+		return nil, fmt.Errorf("missing RAR volume after %q: %w", v.last, fs.ErrNotExist)
 	}
 	return file, nil
 }
 
 func makeOpts(ss []*stream.SeekableStream) (string, rardecode.Option, error) {
-	if len(ss) == 1 {
-		reader, err := stream.NewReadAtSeeker(ss[0], 0)
+	legacy := len(ss) > 1 && strings.EqualFold(filepath.Ext(ss[1].GetName()), ".r00")
+	parts := make(map[string]*VolumeFile, len(ss))
+	var first string
+	for i, s := range ss {
+		reader, err := stream.NewReadAtSeeker(s, 0)
 		if err != nil {
 			return "", nil, err
 		}
-		fileName := "file.rar"
-		fsys := &VolumeFs{parts: map[string]*VolumeFile{
-			fileName: {File: reader, name: fileName},
-		}}
-		return fileName, rardecode.FileSystem(fsys), nil
-	} else {
-		parts := make(map[string]*VolumeFile, len(ss))
-		for i, s := range ss {
-			reader, err := stream.NewReadAtSeeker(s, 0)
-			if err != nil {
-				return "", nil, err
+		name := fmt.Sprintf("file.part%d.rar", i+1)
+		if legacy || len(ss) == 1 {
+			name = "file.rar"
+			if i > 0 {
+				name = fmt.Sprintf("file.r%02d", i-1)
 			}
-			fileName := fmt.Sprintf("file.part%d.rar", i+1)
-			parts[fileName] = &VolumeFile{File: reader, name: fileName, ss: s}
 		}
-		return "file.part1.rar", rardecode.FileSystem(&VolumeFs{parts: parts}), nil
+		if i == 0 {
+			first = name
+		}
+		parts[name] = &VolumeFile{File: reader, name: name, ss: s}
 	}
+	return first, rardecode.FileSystem(&VolumeFs{parts: parts, last: ss[len(ss)-1].GetName()}), nil
 }
 
 type WrapReader struct {

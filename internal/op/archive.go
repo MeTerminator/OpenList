@@ -4,6 +4,7 @@ import (
 	"context"
 	stderrors "errors"
 	"io"
+	"io/fs"
 	stdpath "path"
 	"strconv"
 	"strings"
@@ -38,7 +39,7 @@ func GetArchiveMeta(ctx context.Context, storage driver.Driver, path string, arg
 	fn := func() (*model.ArchiveMetaProvider, error) {
 		_, m, err := getArchiveMeta(ctx, storage, path, args)
 		if err != nil {
-			return nil, errors.Wrapf(err, "failed to get %s archive met: %+v", path, err)
+			return nil, errors.Wrapf(err, "failed to read archive metadata for %q", path)
 		}
 		if m.Expiration != nil {
 			archiveMetaCache.Set(key, m, gocache.WithEx[*model.ArchiveMetaProvider](*m.Expiration))
@@ -66,20 +67,10 @@ func GetArchiveToolAndStream(ctx context.Context, storage driver.Driver, path st
 	}
 
 	// Get archive tool
-	var partExt *tool.MultipartExtension
-	var t tool.Tool
-	ext := obj.GetName()
-	for {
-		var found bool
-		_, ext, found = strings.Cut(ext, ".")
-		if !found {
-			_ = l.Close()
-			return nil, nil, nil, errors.Errorf("failed get archive tool: the obj does not have an extension.")
-		}
-		partExt, t, err = tool.GetArchiveTool("." + ext)
-		if err == nil {
-			break
-		}
+	stem, partExt, t, err := tool.MatchName(obj.GetName())
+	if err != nil {
+		_ = l.Close()
+		return nil, nil, nil, errors.WithMessagef(err, "failed get archive tool for %q", path)
 	}
 
 	// Get first part stream
@@ -99,52 +90,29 @@ func GetArchiveToolAndStream(ctx context.Context, storage driver.Driver, path st
 	if err != nil {
 		return obj, t, ret, nil
 	}
-	for _, o := range objs {
-		submatch := partExt.PartFileFormat.FindStringSubmatch(o.GetName())
-		if submatch == nil {
-			continue
-		}
-		partIdx, e := strconv.Atoi(submatch[1])
-		if e != nil {
-			continue
-		}
-		partIdx = partIdx - partExt.SecondPartIndex + 1
-		if partIdx < 1 {
-			continue
-		}
-		p := stdpath.Join(dir, o.GetName())
-		l1, o1, e := Link(ctx, storage, p, args)
-		if e != nil {
-			err = errors.WithMessagef(e, "failed get [%s] link", p)
-			break
-		}
-		ss1, e := stream.NewSeekableStream(&stream.FileStream{Ctx: ctx, Obj: o1}, l1)
-		if e != nil {
-			_ = l1.Close()
-			err = errors.WithMessagef(e, "failed get [%s] stream", p)
-			break
-		}
-		for partIdx >= len(ret) {
-			ret = append(ret, nil)
-		}
-		ret[partIdx] = ss1
-	}
-	closeAll := func(r []*stream.SeekableStream) {
-		for _, s := range r {
-			if s != nil {
-				_ = s.Close()
+	names, err := partExt.Parts(stem, objs)
+	if err == nil {
+		for _, name := range names {
+			p := stdpath.Join(dir, name)
+			link, part, e := Link(ctx, storage, p, args)
+			if e != nil {
+				err = errors.WithMessagef(e, "failed get [%s] link", p)
+				break
 			}
+			next, e := stream.NewSeekableStream(&stream.FileStream{Ctx: ctx, Obj: part}, link)
+			if e != nil {
+				_ = link.Close()
+				err = errors.WithMessagef(e, "failed get [%s] stream", p)
+				break
+			}
+			ret = append(ret, next)
 		}
 	}
 	if err != nil {
-		closeAll(ret)
-		return nil, nil, nil, err
-	}
-	for i, ss1 := range ret {
-		if ss1 == nil {
-			closeAll(ret)
-			return nil, nil, nil, errors.Errorf("failed merge [%s] parts, missing part %d", path, i)
+		for _, s := range ret {
+			_ = s.Close()
 		}
+		return nil, nil, nil, err
 	}
 	return obj, t, ret, nil
 }
@@ -187,6 +155,11 @@ func getArchiveMeta(ctx context.Context, storage driver.Driver, path string, arg
 	}()
 	meta, err := t.GetMeta(ss, args.ArchiveArgs)
 	if err != nil {
+		// A missing final volume leaves no gap in the directory listing.
+		split := len(ss) > 1 || strings.HasSuffix(obj.GetName(), ".001")
+		if split && !errors.Is(err, errs.WrongArchivePassword) && !errors.Is(err, fs.ErrNotExist) {
+			err = errors.WithMessagef(err, "cannot read %q (%d volumes found), check for a missing final volume or damaged data", obj.GetName(), len(ss))
+		}
 		return nil, nil, err
 	}
 	archiveMetaProvider := &model.ArchiveMetaProvider{ArchiveMeta: meta, DriverProviding: false}

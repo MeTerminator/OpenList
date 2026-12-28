@@ -3,18 +3,22 @@ package handles
 import (
 	"fmt"
 	"io"
+	"net/http"
 	stdpath "path"
 	"strings"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/archive/tool"
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/fs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/internal/net"
 	"github.com/OpenListTeam/OpenList/v4/internal/op"
 	"github.com/OpenListTeam/OpenList/v4/internal/setting"
 	"github.com/OpenListTeam/OpenList/v4/internal/sign"
 	"github.com/OpenListTeam/OpenList/v4/internal/task"
+	"github.com/OpenListTeam/OpenList/v4/pkg/http_range"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 	"github.com/gin-gonic/gin"
@@ -385,7 +389,42 @@ func proxyInternalExtract(c *gin.Context, rc io.ReadCloser, size int64, fileName
 	if contentType == "" {
 		contentType = utils.GetMimeType(fileName)
 	}
-	c.DataFromReader(200, size, contentType, rc, headers)
+	status := http.StatusOK
+	var body io.Reader = rc
+	if size >= 0 {
+		c.Header("Accept-Ranges", "bytes")
+		done, requested := net.CheckPreconditions(c.Writer, c.Request, time.Time{}, true)
+		if done {
+			return
+		}
+		// A single extraction stream cannot rewind for multipart byte ranges.
+		// Fall back to the full representation for those requests.
+		if c.Request.Method == http.MethodGet && requested != "" && !strings.Contains(requested, ",") {
+			ranges, err := http_range.ParseRange(requested, size)
+			if err != nil || len(ranges) != 1 || ranges[0].Length == 0 {
+				c.Header("Content-Range", fmt.Sprintf("bytes */%d", size))
+				c.Status(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			r := ranges[0]
+			if r.Start > 0 {
+				// Stop decompressing the prefix if the player abandons a seek.
+				prefix := &io.LimitedReader{R: rc, N: r.Start}
+				if err := utils.CopyWithCtx(c.Request.Context(), io.Discard, prefix, 0, nil); err != nil || prefix.N != 0 {
+					c.Status(http.StatusInternalServerError)
+					return
+				}
+			}
+			headers["Content-Range"] = r.ContentRange(size)
+			status = http.StatusPartialContent
+			size = r.Length
+			body = io.LimitReader(rc, size)
+		}
+	}
+	if c.Request.Method == http.MethodHead {
+		body = http.NoBody
+	}
+	c.DataFromReader(status, size, contentType, body, headers)
 }
 
 func ArchiveInternalExtract(c *gin.Context) {
