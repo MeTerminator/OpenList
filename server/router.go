@@ -309,6 +309,11 @@ func _fs(g *gin.RouterGroup) {
 	g.POST("/remove_empty_directory", handles.FsRemoveEmptyDirectory)
 	uploadLimiter := middlewares.UploadRateLimiter(stream.ClientUploadLimit)
 	g.POST("/rapid_upload", middlewares.FsUp, handles.FsRapidUpload)
+	g.POST("/resumable_status", middlewares.FsUp, handles.FsResumableStatus)
+	resumable := g.Group("/resumable_session")
+	resumable.POST("/init", middlewares.FsUp, handles.FsResumableSessionInit)
+	resumable.PUT("/chunk", middlewares.FsUp, uploadLimiter, handles.FsResumableSessionChunk)
+	resumable.POST("/complete", middlewares.FsUp, handles.FsResumableSessionComplete)
 	g.PUT("/put", middlewares.FsUp, uploadLimiter, handles.FsStream)
 	g.PUT("/form", middlewares.FsUp, uploadLimiter, handles.FsForm)
 	multipartPkg.DefaultManager.StartGC() // reclaim ring files orphaned by a previous run

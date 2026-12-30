@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"io"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 
@@ -214,4 +215,69 @@ func GetDirectUploadInfo(ctx context.Context, tool, path, dstName string, fileSi
 		log.Errorf("failed get %s direct upload info for %s(%d bytes): %+v", path, dstName, fileSize, err)
 	}
 	return info, err
+}
+
+func StatResumableTemp(ctx context.Context, dstDirPath, tempName string) (int64, bool, bool, error) {
+	size, supported, exists, err := statResumableTemp(ctx, dstDirPath, tempName)
+	if err != nil {
+		log.Errorf("failed stat resumable temp %s/%s: %+v", dstDirPath, tempName, err)
+	}
+	return size, supported, exists, err
+}
+
+func PutResumable(ctx context.Context, dstDirPath string, req driver.ResumablePutReq, file model.FileStreamer) (int64, bool, error) {
+	newOffset, completed, err := putResumable(ctx, dstDirPath, req, file)
+	if err != nil {
+		log.Errorf("failed resumable put %s/%s: %+v", dstDirPath, req.TempName, err)
+	}
+	return newOffset, completed, err
+}
+
+func InitResumableSession(
+	ctx context.Context,
+	userID uint,
+	dstDirPath, name string,
+	fileSize, requestedChunkSize int64,
+	fingerprint string,
+	overwrite, verifyHash bool,
+) (op.ResumableSessionInitResp, error) {
+	resp, err := initResumableSession(ctx, userID, dstDirPath, name, fileSize, requestedChunkSize, fingerprint, overwrite, verifyHash)
+	if err != nil {
+		log.Errorf("failed init resumable session %s/%s: %+v", dstDirPath, name, err)
+	}
+	return resp, err
+}
+
+func UploadResumableSessionChunk(
+	ctx context.Context,
+	userID uint,
+	dstDirPath, name string,
+	fileSize int64,
+	chunkIndex int,
+	chunkSizeActual int64,
+	expectedChunkSha256, fingerprint string,
+	reader io.Reader,
+) (op.ResumableChunkMeta, error) {
+	meta, err := uploadResumableSessionChunk(ctx, userID, dstDirPath, name, fileSize, chunkIndex, chunkSizeActual, expectedChunkSha256, fingerprint, reader)
+	if err != nil {
+		log.Errorf("failed upload resumable session chunk %s/%s#%d: %+v", dstDirPath, name, chunkIndex, err)
+	}
+	return meta, err
+}
+
+func CompleteResumableSession(
+	ctx context.Context,
+	userID uint,
+	dstDirPath, name string,
+	fileSize int64,
+	fingerprint, expectedFileSha256 string,
+	mtime time.Time,
+	mimetype string,
+	overwrite bool,
+) error {
+	err := completeResumableSession(ctx, userID, dstDirPath, name, fileSize, fingerprint, expectedFileSha256, mtime, mimetype, overwrite)
+	if err != nil {
+		log.Errorf("failed complete resumable session %s/%s: %+v", dstDirPath, name, err)
+	}
+	return err
 }

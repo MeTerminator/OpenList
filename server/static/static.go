@@ -117,6 +117,8 @@ func UpdateIndex() {
 	mainColor := setting.GetStr(conf.MainColor)
 	utils.Log.Debug("Applying replacements for default pages...")
 	replaceMap1 := map[string]string{
+		"/static/logo/logo.svg":                favicon,
+		"/static/logo/logo.png":                logo,
 		"https://res.oplist.org/logo/logo.svg": favicon,
 		"https://res.oplist.org/logo/logo.png": logo,
 		"Loading...":                           title,

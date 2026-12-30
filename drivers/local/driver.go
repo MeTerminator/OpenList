@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	stdpath "path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -451,6 +453,126 @@ func (d *Local) Put(ctx context.Context, dstDir model.Obj, stream model.FileStre
 	return nil
 }
 
+func (d *Local) StatResumableTemp(ctx context.Context, dstDir model.Obj, tempName string) (int64, bool, error) {
+	tempPath := filepath.Join(dstDir.GetPath(), tempName)
+	info, err := os.Stat(tempPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if info.IsDir() {
+		return 0, false, errs.NotFile
+	}
+	return info.Size(), true, nil
+}
+
+func (d *Local) PutResumable(ctx context.Context, dstDir model.Obj, req driver.ResumablePutReq, file model.FileStreamer, up driver.UpdateProgress) (int64, bool, error) {
+	tempPath := filepath.Join(dstDir.GetPath(), req.TempName)
+	finalPath := filepath.Join(dstDir.GetPath(), file.GetName())
+	expectedLen := file.GetSize()
+
+	var out *os.File
+	var err error
+	if req.Offset == 0 {
+		out, err = os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
+		if err != nil {
+			return 0, false, err
+		}
+	} else {
+		out, err = os.OpenFile(tempPath, os.O_WRONLY, 0o666)
+		if err != nil {
+			return 0, false, err
+		}
+		info, serr := out.Stat()
+		if serr != nil {
+			_ = out.Close()
+			return 0, false, serr
+		}
+		if info.Size() != req.Offset {
+			_ = out.Close()
+			return 0, false, errs.ResumableOffsetMismatch
+		}
+		if _, serr = out.Seek(req.Offset, io.SeekStart); serr != nil {
+			_ = out.Close()
+			return 0, false, serr
+		}
+	}
+
+	written, copyErr := utils.CopyWithCtxN(ctx, out, io.LimitReader(file, expectedLen), expectedLen, up)
+	closeErr := out.Close()
+	if d.directoryMap.Has(dstDir.GetPath()) {
+		d.directoryMap.UpdateDirSize(dstDir.GetPath())
+		d.directoryMap.UpdateDirParents(dstDir.GetPath())
+	}
+	if copyErr != nil {
+		return written, false, copyErr
+	}
+	if closeErr != nil {
+		return written, false, closeErr
+	}
+	if written != expectedLen {
+		return written, false, io.ErrUnexpectedEOF
+	}
+	if req.Offset+written < req.TotalSize {
+		return written, false, nil
+	}
+
+	info, err := os.Stat(tempPath)
+	if err != nil {
+		return written, false, err
+	}
+	if info.Size() != req.TotalSize {
+		return written, false, errs.ResumableOffsetMismatch
+	}
+	if !req.Overwrite {
+		if _, err = os.Stat(finalPath); err == nil {
+			return written, false, errs.ObjectAlreadyExists
+		} else if !os.IsNotExist(err) {
+			return written, false, err
+		}
+	}
+	if req.VerifySha256 != "" {
+		vf, verr := os.Open(tempPath)
+		if verr != nil {
+			return written, false, verr
+		}
+		verr = driver.VerifyReaderSha256(vf, req.VerifySha256)
+		_ = vf.Close()
+		if verr != nil {
+			if errors.Is(verr, errs.ErrHashMismatch) {
+				_ = os.Remove(tempPath)
+				if d.directoryMap.Has(dstDir.GetPath()) {
+					d.directoryMap.UpdateDirSize(dstDir.GetPath())
+					d.directoryMap.UpdateDirParents(dstDir.GetPath())
+				}
+			}
+			return written, false, verr
+		}
+	}
+	if mtime := file.ModTime(); !mtime.IsZero() {
+		if cerr := os.Chtimes(tempPath, mtime, mtime); cerr != nil {
+			log.Errorf("[local] failed to change time of %s: %s", tempPath, cerr)
+		}
+	}
+	if err = os.Rename(tempPath, finalPath); err != nil {
+		if req.Overwrite && runtime.GOOS == "windows" {
+			if rerr := os.Remove(finalPath); rerr == nil || os.IsNotExist(rerr) {
+				err = os.Rename(tempPath, finalPath)
+			}
+		}
+		if err != nil {
+			return written, false, err
+		}
+	}
+	if d.directoryMap.Has(dstDir.GetPath()) {
+		d.directoryMap.UpdateDirSize(dstDir.GetPath())
+		d.directoryMap.UpdateDirParents(dstDir.GetPath())
+	}
+	return written, true, nil
+}
+
 func (d *Local) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
 	du, err := getDiskUsage(d.RootFolderPath)
 	if err != nil {
@@ -462,3 +584,105 @@ func (d *Local) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
 }
 
 var _ driver.Driver = (*Local)(nil)
+var _ driver.ResumablePut = (*Local)(nil)
+var _ driver.ResumableSessionProvider = (*Local)(nil)
+
+type localSessionFS struct {
+	d      *Local
+	dirObj string
+}
+
+func (d *Local) OpenResumableSessionFS(ctx context.Context, dstDir model.Obj) (driver.ResumableSessionFS, error) {
+	return &localSessionFS{d: d, dirObj: dstDir.GetPath()}, nil
+}
+
+func (s *localSessionFS) full(rel string) string {
+	return filepath.Join(s.dirObj, filepath.FromSlash(rel))
+}
+
+func (s *localSessionFS) touchDirMap() {
+	if s.d.directoryMap.Has(s.dirObj) {
+		s.d.directoryMap.UpdateDirSize(s.dirObj)
+		s.d.directoryMap.UpdateDirParents(s.dirObj)
+	}
+}
+
+func (s *localSessionFS) MkdirAll(ctx context.Context, relDir string) error {
+	return os.MkdirAll(s.full(relDir), os.FileMode(s.d.mkdirPerm))
+}
+
+func (s *localSessionFS) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
+	return os.ReadFile(s.full(relPath))
+}
+
+func (s *localSessionFS) WriteFile(ctx context.Context, relPath string, data []byte) error {
+	return os.WriteFile(s.full(relPath), data, 0o666)
+}
+
+func (s *localSessionFS) WriteStream(ctx context.Context, relPath string, r io.Reader, size int64) (int64, error) {
+	out, err := os.OpenFile(s.full(relPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
+	if err != nil {
+		return 0, err
+	}
+	written, copyErr := utils.CopyWithCtxN(ctx, out, r, size, nil)
+	closeErr := out.Close()
+	s.touchDirMap()
+	if copyErr != nil {
+		return written, copyErr
+	}
+	if closeErr != nil {
+		return written, closeErr
+	}
+	return written, nil
+}
+
+func (s *localSessionFS) Open(ctx context.Context, relPath string) (io.ReadCloser, error) {
+	return os.Open(s.full(relPath))
+}
+
+func (s *localSessionFS) StatSize(ctx context.Context, relPath string) (int64, bool, error) {
+	info, err := os.Stat(s.full(relPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if info.IsDir() {
+		return 0, false, errs.NotFile
+	}
+	return info.Size(), true, nil
+}
+
+func (s *localSessionFS) RemoveAll(ctx context.Context, relPath string) error {
+	err := os.RemoveAll(s.full(relPath))
+	s.touchDirMap()
+	return err
+}
+
+func (s *localSessionFS) FinalizeFromTemp(ctx context.Context, tempRelPath, finalName string, mtime time.Time, overwrite bool) error {
+	tempPath := s.full(tempRelPath)
+	finalPath := s.full(finalName)
+	if !overwrite {
+		if _, err := os.Stat(finalPath); err == nil {
+			return errs.ObjectAlreadyExists
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if !mtime.IsZero() {
+		if cerr := os.Chtimes(tempPath, mtime, mtime); cerr != nil {
+			log.Errorf("[local] failed to change time of %s: %s", tempPath, cerr)
+		}
+	}
+	err := os.Rename(tempPath, finalPath)
+	if err != nil && overwrite && runtime.GOOS == "windows" {
+		if rerr := os.Remove(finalPath); rerr == nil || os.IsNotExist(rerr) {
+			err = os.Rename(tempPath, finalPath)
+		}
+	}
+	if err == nil {
+		s.touchDirMap()
+	}
+	return err
+}

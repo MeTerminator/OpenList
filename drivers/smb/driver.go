@@ -3,12 +3,16 @@ package smb
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/internal/stream"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
@@ -210,6 +214,136 @@ func (d *SMB) Put(ctx context.Context, dstDir model.Obj, stream model.FileStream
 	return nil
 }
 
+func (d *SMB) StatResumableTemp(ctx context.Context, dstDir model.Obj, tempName string) (int64, bool, error) {
+	if err := d.checkConn(ctx); err != nil {
+		return 0, false, err
+	}
+	tempPath := filepath.Join(dstDir.GetPath(), tempName)
+	info, err := d.fs.Stat(tempPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			d.updateLastConnTime()
+			return 0, false, nil
+		}
+		d.cleanLastConnTime()
+		return 0, false, err
+	}
+	d.updateLastConnTime()
+	if info.IsDir() {
+		return 0, false, errs.NotFile
+	}
+	return info.Size(), true, nil
+}
+
+func (d *SMB) PutResumable(ctx context.Context, dstDir model.Obj, req driver.ResumablePutReq, file model.FileStreamer, up driver.UpdateProgress) (int64, bool, error) {
+	if err := d.checkConn(ctx); err != nil {
+		return 0, false, err
+	}
+	tempPath := filepath.Join(dstDir.GetPath(), req.TempName)
+	finalPath := filepath.Join(dstDir.GetPath(), file.GetName())
+	expectedLen := file.GetSize()
+
+	var out *smb2.File
+	var err error
+	if req.Offset == 0 {
+		out, err = d.fs.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
+		if err != nil {
+			d.cleanLastConnTime()
+			return 0, false, err
+		}
+		d.updateLastConnTime()
+	} else {
+		out, err = d.fs.OpenFile(tempPath, os.O_WRONLY, 0o666)
+		if err != nil {
+			d.cleanLastConnTime()
+			return 0, false, err
+		}
+		d.updateLastConnTime()
+		info, serr := out.Stat()
+		if serr != nil {
+			_ = out.Close()
+			d.cleanLastConnTime()
+			return 0, false, serr
+		}
+		if info.Size() != req.Offset {
+			_ = out.Close()
+			return 0, false, errs.ResumableOffsetMismatch
+		}
+		if _, serr = out.Seek(req.Offset, io.SeekStart); serr != nil {
+			_ = out.Close()
+			return 0, false, serr
+		}
+	}
+
+	written, copyErr := utils.CopyWithCtxN(ctx, out, driver.NewLimitedUploadStream(ctx, io.LimitReader(file, expectedLen)), expectedLen, up)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return written, false, copyErr
+	}
+	if closeErr != nil {
+		return written, false, closeErr
+	}
+	d.updateLastConnTime()
+	if written != expectedLen {
+		return written, false, io.ErrUnexpectedEOF
+	}
+	if req.Offset+written < req.TotalSize {
+		return written, false, nil
+	}
+
+	info, err := d.fs.Stat(tempPath)
+	if err != nil {
+		d.cleanLastConnTime()
+		return written, false, err
+	}
+	if info.Size() != req.TotalSize {
+		return written, false, errs.ResumableOffsetMismatch
+	}
+	if !req.Overwrite {
+		if _, err = d.fs.Stat(finalPath); err == nil {
+			return written, false, errs.ObjectAlreadyExists
+		} else if !errors.Is(err, os.ErrNotExist) {
+			d.cleanLastConnTime()
+			return written, false, err
+		}
+	}
+	if req.VerifySha256 != "" {
+		vf, verr := d.fs.Open(tempPath)
+		if verr != nil {
+			d.cleanLastConnTime()
+			return written, false, verr
+		}
+		verr = driver.VerifyReaderSha256(vf, req.VerifySha256)
+		_ = vf.Close()
+		if verr != nil {
+			if errors.Is(verr, errs.ErrHashMismatch) {
+				_ = d.fs.Remove(tempPath)
+			}
+			return written, false, verr
+		}
+	}
+	if mtime := file.ModTime(); !mtime.IsZero() {
+		if cerr := d.fs.Chtimes(tempPath, mtime, mtime); cerr != nil {
+			log.Errorf("[smb] failed to change time of %s: %s", tempPath, cerr)
+		}
+	}
+	if err = d.fs.Rename(tempPath, finalPath); err != nil {
+		if req.Overwrite {
+			if _, serr := d.fs.Stat(finalPath); serr == nil {
+				if rerr := d.fs.Remove(finalPath); rerr == nil {
+					err = d.fs.Rename(tempPath, finalPath)
+				}
+			}
+		}
+		if err != nil {
+			d.cleanLastConnTime()
+			return written, false, err
+		}
+	}
+	d.updateLastConnTime()
+	return written, true, nil
+}
+
 func (d *SMB) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
 	if err := d.checkConn(ctx); err != nil {
 		return nil, err
@@ -233,3 +367,174 @@ func (d *SMB) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
 //}
 
 var _ driver.Driver = (*SMB)(nil)
+var _ driver.ResumablePut = (*SMB)(nil)
+var _ driver.ResumableSessionProvider = (*SMB)(nil)
+
+type smbSessionFS struct {
+	d      *SMB
+	dirObj string
+}
+
+func (d *SMB) OpenResumableSessionFS(ctx context.Context, dstDir model.Obj) (driver.ResumableSessionFS, error) {
+	if err := d.checkConn(ctx); err != nil {
+		return nil, err
+	}
+	return &smbSessionFS{d: d, dirObj: dstDir.GetPath()}, nil
+}
+
+func (s *smbSessionFS) full(rel string) string {
+	return filepath.Join(s.dirObj, filepath.FromSlash(rel))
+}
+
+func (s *smbSessionFS) MkdirAll(ctx context.Context, relDir string) error {
+	if err := s.d.checkConn(ctx); err != nil {
+		return err
+	}
+	err := s.d.fs.MkdirAll(s.full(relDir), 0o700)
+	if err != nil {
+		s.d.cleanLastConnTime()
+		return err
+	}
+	s.d.updateLastConnTime()
+	return nil
+}
+
+func (s *smbSessionFS) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
+	if err := s.d.checkConn(ctx); err != nil {
+		return nil, err
+	}
+	f, err := s.d.fs.Open(s.full(relPath))
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			s.d.cleanLastConnTime()
+		}
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		s.d.cleanLastConnTime()
+		return nil, err
+	}
+	s.d.updateLastConnTime()
+	return data, nil
+}
+
+func (s *smbSessionFS) WriteFile(ctx context.Context, relPath string, data []byte) error {
+	if err := s.d.checkConn(ctx); err != nil {
+		return err
+	}
+	f, err := s.d.fs.OpenFile(s.full(relPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
+	if err != nil {
+		s.d.cleanLastConnTime()
+		return err
+	}
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr != nil {
+		s.d.cleanLastConnTime()
+		return werr
+	}
+	if cerr != nil {
+		s.d.cleanLastConnTime()
+		return cerr
+	}
+	s.d.updateLastConnTime()
+	return nil
+}
+
+func (s *smbSessionFS) WriteStream(ctx context.Context, relPath string, r io.Reader, size int64) (int64, error) {
+	if err := s.d.checkConn(ctx); err != nil {
+		return 0, err
+	}
+	f, err := s.d.fs.OpenFile(s.full(relPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o666)
+	if err != nil {
+		s.d.cleanLastConnTime()
+		return 0, err
+	}
+	written, copyErr := utils.CopyWithCtxN(ctx, f, driver.NewLimitedUploadStream(ctx, r), size, nil)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return written, copyErr
+	}
+	if closeErr != nil {
+		return written, closeErr
+	}
+	s.d.updateLastConnTime()
+	return written, nil
+}
+
+func (s *smbSessionFS) Open(ctx context.Context, relPath string) (io.ReadCloser, error) {
+	if err := s.d.checkConn(ctx); err != nil {
+		return nil, err
+	}
+	return s.d.fs.Open(s.full(relPath))
+}
+
+func (s *smbSessionFS) StatSize(ctx context.Context, relPath string) (int64, bool, error) {
+	if err := s.d.checkConn(ctx); err != nil {
+		return 0, false, err
+	}
+	info, err := s.d.fs.Stat(s.full(relPath))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			s.d.updateLastConnTime()
+			return 0, false, nil
+		}
+		s.d.cleanLastConnTime()
+		return 0, false, err
+	}
+	s.d.updateLastConnTime()
+	if info.IsDir() {
+		return 0, false, errs.NotFile
+	}
+	return info.Size(), true, nil
+}
+
+func (s *smbSessionFS) RemoveAll(ctx context.Context, relPath string) error {
+	if err := s.d.checkConn(ctx); err != nil {
+		return err
+	}
+	err := s.d.fs.RemoveAll(s.full(relPath))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.d.cleanLastConnTime()
+		return err
+	}
+	s.d.updateLastConnTime()
+	return nil
+}
+
+func (s *smbSessionFS) FinalizeFromTemp(ctx context.Context, tempRelPath, finalName string, mtime time.Time, overwrite bool) error {
+	if err := s.d.checkConn(ctx); err != nil {
+		return err
+	}
+	tempPath := s.full(tempRelPath)
+	finalPath := s.full(finalName)
+	if !overwrite {
+		if _, err := s.d.fs.Stat(finalPath); err == nil {
+			return errs.ObjectAlreadyExists
+		} else if !errors.Is(err, os.ErrNotExist) {
+			s.d.cleanLastConnTime()
+			return err
+		}
+	}
+	if !mtime.IsZero() {
+		if cerr := s.d.fs.Chtimes(tempPath, mtime, mtime); cerr != nil {
+			log.Errorf("[smb] failed to change time of %s: %s", tempPath, cerr)
+		}
+	}
+	err := s.d.fs.Rename(tempPath, finalPath)
+	if err != nil && overwrite {
+		if _, serr := s.d.fs.Stat(finalPath); serr == nil {
+			if rerr := s.d.fs.Remove(finalPath); rerr == nil {
+				err = s.d.fs.Rename(tempPath, finalPath)
+			}
+		}
+	}
+	if err != nil {
+		s.d.cleanLastConnTime()
+		return err
+	}
+	s.d.updateLastConnTime()
+	return nil
+}

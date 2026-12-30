@@ -3,6 +3,7 @@ package fs
 import (
 	"context"
 	"fmt"
+	"io"
 	stdpath "path"
 	"time"
 
@@ -115,4 +116,70 @@ func getDirectUploadInfo(ctx context.Context, tool, dstDirPath, dstName string, 
 		return nil, errors.WithMessage(err, "failed get storage")
 	}
 	return op.GetDirectUploadInfo(ctx, tool, storage, dstDirActualPath, dstName, fileSize, overwrite)
+}
+
+func statResumableTemp(ctx context.Context, dstDirPath, tempName string) (int64, bool, bool, error) {
+	storage, dstDirActualPath, err := op.GetStorageAndActualPath(dstDirPath)
+	if err != nil {
+		return 0, false, false, errors.WithMessage(err, "failed get storage")
+	}
+	return op.StatResumableTemp(ctx, storage, dstDirActualPath, tempName)
+}
+
+func putResumable(ctx context.Context, dstDirPath string, req driver.ResumablePutReq, file model.FileStreamer) (int64, bool, error) {
+	storage, dstDirActualPath, err := op.GetStorageAndActualPath(dstDirPath)
+	if err != nil {
+		_ = file.Close()
+		return 0, false, errors.WithMessage(err, "failed get storage")
+	}
+	return op.PutResumable(ctx, storage, dstDirActualPath, req, file, nil)
+}
+
+func initResumableSession(
+	ctx context.Context,
+	userID uint,
+	dstDirPath, name string,
+	fileSize, requestedChunkSize int64,
+	fingerprint string,
+	overwrite, verifyHash bool,
+) (op.ResumableSessionInitResp, error) {
+	storage, dstDirActualPath, err := op.GetStorageAndActualPath(dstDirPath)
+	if err != nil {
+		return op.ResumableSessionInitResp{}, errors.WithMessage(err, "failed get storage")
+	}
+	return op.InitResumableSession(ctx, storage, userID, dstDirActualPath, name, fileSize, requestedChunkSize, fingerprint, overwrite, verifyHash)
+}
+
+func uploadResumableSessionChunk(
+	ctx context.Context,
+	userID uint,
+	dstDirPath, name string,
+	fileSize int64,
+	chunkIndex int,
+	chunkSizeActual int64,
+	expectedChunkSha256, fingerprint string,
+	reader io.Reader,
+) (op.ResumableChunkMeta, error) {
+	storage, dstDirActualPath, err := op.GetStorageAndActualPath(dstDirPath)
+	if err != nil {
+		return op.ResumableChunkMeta{}, errors.WithMessage(err, "failed get storage")
+	}
+	return op.UploadResumableSessionChunk(ctx, storage, userID, dstDirActualPath, name, fileSize, chunkIndex, chunkSizeActual, expectedChunkSha256, fingerprint, reader)
+}
+
+func completeResumableSession(
+	ctx context.Context,
+	userID uint,
+	dstDirPath, name string,
+	fileSize int64,
+	fingerprint, expectedFileSha256 string,
+	mtime time.Time,
+	mimetype string,
+	overwrite bool,
+) error {
+	storage, dstDirActualPath, err := op.GetStorageAndActualPath(dstDirPath)
+	if err != nil {
+		return errors.WithMessage(err, "failed get storage")
+	}
+	return op.CompleteResumableSession(ctx, storage, userID, dstDirActualPath, name, fileSize, fingerprint, expectedFileSha256, mtime, mimetype, overwrite)
 }

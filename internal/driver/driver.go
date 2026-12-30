@@ -2,7 +2,14 @@ package driver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"strings"
+	"time"
 
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
@@ -102,6 +109,54 @@ type Put interface {
 	// limit the maximum number of upload threads, preventing excessive memory usage caused by buffering
 	// too many file chunks awaiting upload.
 	Put(ctx context.Context, dstDir model.Obj, file model.FileStreamer, up UpdateProgress) error
+}
+
+func ResumableTempName(name string, size int64) string {
+	return fmt.Sprintf("%s.openlist%dtempupload", name, size)
+}
+
+func ResumableSessionDirName(name string) string {
+	return name + ".openlisttempupload"
+}
+
+func VerifyReaderSha256(r io.Reader, expectedHex string) error {
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return err
+	}
+	actual := hex.EncodeToString(h.Sum(nil))
+	if actual != strings.ToLower(strings.TrimSpace(expectedHex)) {
+		return errs.ErrHashMismatch
+	}
+	return nil
+}
+
+type ResumablePutReq struct {
+	TempName     string
+	Offset       int64
+	TotalSize    int64
+	Overwrite    bool
+	VerifySha256 string
+}
+
+type ResumablePut interface {
+	StatResumableTemp(ctx context.Context, dstDir model.Obj, tempName string) (size int64, exists bool, err error)
+	PutResumable(ctx context.Context, dstDir model.Obj, req ResumablePutReq, file model.FileStreamer, up UpdateProgress) (written int64, completed bool, err error)
+}
+
+type ResumableSessionFS interface {
+	MkdirAll(ctx context.Context, relDir string) error
+	ReadFile(ctx context.Context, relPath string) ([]byte, error)
+	WriteFile(ctx context.Context, relPath string, data []byte) error
+	WriteStream(ctx context.Context, relPath string, r io.Reader, size int64) (int64, error)
+	Open(ctx context.Context, relPath string) (io.ReadCloser, error)
+	StatSize(ctx context.Context, relPath string) (int64, bool, error)
+	RemoveAll(ctx context.Context, relPath string) error
+	FinalizeFromTemp(ctx context.Context, tempRelPath, finalName string, mtime time.Time, overwrite bool) error
+}
+
+type ResumableSessionProvider interface {
+	OpenResumableSessionFS(ctx context.Context, dstDir model.Obj) (ResumableSessionFS, error)
 }
 
 type PutURL interface {

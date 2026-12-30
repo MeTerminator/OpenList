@@ -77,18 +77,6 @@ func FsStream(c *gin.Context) {
 		common.ErrorStrResp(c, errs.IgnoredSystemFile.Error(), 403)
 		return
 	}
-	// 如果请求头 Content-Length 和 X-File-Size 都没有，则 size=-1，表示未知大小的流式上传
-	size := c.Request.ContentLength
-	if size < 0 {
-		sizeStr := c.GetHeader("X-File-Size")
-		if sizeStr != "" {
-			size, err = strconv.ParseInt(sizeStr, 10, 64)
-			if err != nil {
-				common.ErrorResp(c, err, 400)
-				return
-			}
-		}
-	}
 	h := make(map[*utils.HashType]string)
 	if md5 := c.GetHeader("X-File-Md5"); md5 != "" {
 		h[utils.MD5] = md5
@@ -104,6 +92,22 @@ func FsStream(c *gin.Context) {
 		mimetype = utils.GetMimeType(name)
 	}
 	generateSeed := shouldGenerateUploadSeed(c, dir)
+	if c.GetHeader("X-Resumable") == "true" {
+		handleResumablePut(c, dir, name, c.Request.ContentLength, c.Request.Body, mimetype, overwrite, asTask, generateSeed, h)
+		return
+	}
+	// 如果请求头 Content-Length 和 X-File-Size 都没有，则 size=-1，表示未知大小的流式上传
+	size := c.Request.ContentLength
+	if size < 0 {
+		sizeStr := c.GetHeader("X-File-Size")
+		if sizeStr != "" {
+			size, err = strconv.ParseInt(sizeStr, 10, 64)
+			if err != nil {
+				common.ErrorResp(c, err, 400)
+				return
+			}
+		}
+	}
 	if generateSeed {
 		if err = validateUploadSeedRequest(c); err != nil {
 			common.ErrorStrResp(c, err.Error(), 400)
@@ -232,6 +236,10 @@ func FsForm(c *gin.Context) {
 		mimetype = utils.GetMimeType(name)
 	}
 	generateSeed := shouldGenerateUploadSeed(c, dir)
+	if c.GetHeader("X-Resumable") == "true" {
+		handleResumablePut(c, dir, name, file.Size, f, mimetype, overwrite, asTask, generateSeed, h)
+		return
+	}
 	if generateSeed {
 		if err = validateUploadSeedRequest(c); err != nil {
 			common.ErrorStrResp(c, err.Error(), 400)
