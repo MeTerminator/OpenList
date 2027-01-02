@@ -31,6 +31,9 @@ func CopyWithCtx(ctx context.Context, out io.Writer, in io.Reader, size int64, p
 // CopyWithCtxN copies from in to out with context cancellation and optional
 // progress reporting, returning the number of bytes written.
 func CopyWithCtxN(ctx context.Context, out io.Writer, in io.Reader, size int64, progress func(percentage float64)) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	var finish int64 = 0
 	s := size / 100
 	return CopyWithBuffer(out, readerFunc(func(p []byte) (int, error) {
@@ -39,6 +42,11 @@ func CopyWithCtxN(ctx context.Context, out io.Writer, in io.Reader, size int64, 
 			return 0, ctx.Err()
 		default:
 			n, err := in.Read(p)
+			select {
+			case <-ctx.Done():
+				return n, ctx.Err()
+			default:
+			}
 			if progress != nil && s > 0 && (err == nil || err == io.EOF) {
 				finish += int64(n)
 				progress(float64(finish) / float64(s))
