@@ -27,9 +27,11 @@ import (
 type Pan123 struct {
 	model.Storage
 	Addition
-	apiRateLimit sync.Map
-	authMu       sync.Mutex
-	fallback     atomic.Bool
+	apiRateLimit     sync.Map
+	authMu           sync.Mutex
+	fallback         atomic.Bool
+	deviceMu         sync.Mutex
+	randomDeviceName string
 }
 
 func (d *Pan123) Config() driver.Config {

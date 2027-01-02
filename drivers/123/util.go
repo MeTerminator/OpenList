@@ -2,6 +2,8 @@ package _123
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/drivers/base"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
@@ -52,11 +55,29 @@ const (
 
 var ErrOfflineTaskNotFound = errors.New("offline task not found")
 
-func (d *Pan123) headers() map[string]string {
-	if d.Platform == "web" {
-		return map[string]string{"platform": "web", "app-version": "3", "user-agent": base.UserAgentNT, "origin": Host, "referer": Host + "/"}
+func (d *Pan123) effectiveDeviceName(regenerate bool) string {
+	if name := strings.TrimSpace(d.DeviceName); name != "" {
+		return name
 	}
-	return map[string]string{"platform": "android", "devicename": "Xiaomi", "app-version": "61", "x-app-version": "2.4.0", "user-agent": "123pan/v2.4.0(Android;Xiaomi)"}
+	d.deviceMu.Lock()
+	defer d.deviceMu.Unlock()
+	if regenerate || d.randomDeviceName == "" {
+		var buf [4]byte
+		if _, err := rand.Read(buf[:]); err == nil {
+			d.randomDeviceName = "OpenList-" + hex.EncodeToString(buf[:])
+		} else {
+			d.randomDeviceName = fmt.Sprintf("OpenList-%d", time.Now().UnixNano()%1000000)
+		}
+	}
+	return d.randomDeviceName
+}
+
+func (d *Pan123) headers() map[string]string {
+	dev := d.effectiveDeviceName(false)
+	if d.Platform == "web" {
+		return map[string]string{"platform": "web", "app-version": "3", "devicename": dev, "user-agent": base.UserAgentNT, "origin": Host, "referer": Host + "/"}
+	}
+	return map[string]string{"platform": "android", "devicename": dev, "app-version": "61", "x-app-version": "2.4.0", "user-agent": fmt.Sprintf("123pan/v2.4.0(Android;%s)", dev)}
 }
 
 // Retry a connection failure on the alternate API host. Never replay a
@@ -98,6 +119,7 @@ func (d *Pan123) execute(client *resty.Client, endpoint, method string, callback
 }
 
 func (d *Pan123) login(ctx context.Context) error {
+	d.effectiveDeviceName(true)
 	body := base.Json{"type": 1, "passport": d.Username, "password": d.Password}
 	if utils.IsEmailFormat(d.Username) {
 		body = base.Json{"type": 2, "mail": d.Username, "password": d.Password}

@@ -14,6 +14,7 @@ type Addition struct {
 	AccessToken  string
 	UploadThread int    `json:"UploadThread" type:"number" default:"3" help:"the threads of upload"`
 	Platform     string `json:"platform" type:"select" options:"android,web" default:"android" help:"the platform header value, sent with API requests"`
+	DeviceName   string `json:"device_name" type:"string" help:"device name sent during login, leave empty for a random device name"`
 }
 
 var config = driver.Config{
