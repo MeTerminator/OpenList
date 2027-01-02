@@ -32,6 +32,7 @@ type Pan123 struct {
 	fallback         atomic.Bool
 	deviceMu         sync.Mutex
 	randomDeviceName string
+	loginUUID        string
 }
 
 func (d *Pan123) Config() driver.Config {

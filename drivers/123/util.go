@@ -55,12 +55,20 @@ const (
 
 var ErrOfflineTaskNotFound = errors.New("offline task not found")
 
-func (d *Pan123) effectiveDeviceName(regenerate bool) string {
-	if name := strings.TrimSpace(d.DeviceName); name != "" {
-		return name
-	}
+func (d *Pan123) effectiveDeviceName(regenerate bool) (string, string) {
 	d.deviceMu.Lock()
 	defer d.deviceMu.Unlock()
+	if regenerate || d.loginUUID == "" {
+		var ubuf [16]byte
+		if _, err := rand.Read(ubuf[:]); err == nil {
+			d.loginUUID = hex.EncodeToString(ubuf[:])
+		} else {
+			d.loginUUID = fmt.Sprintf("%032x", time.Now().UnixNano())
+		}
+	}
+	if name := strings.TrimSpace(d.DeviceName); name != "" {
+		return name, d.loginUUID
+	}
 	if regenerate || d.randomDeviceName == "" {
 		var buf [4]byte
 		if _, err := rand.Read(buf[:]); err == nil {
@@ -69,15 +77,33 @@ func (d *Pan123) effectiveDeviceName(regenerate bool) string {
 			d.randomDeviceName = fmt.Sprintf("OpenList-%d", time.Now().UnixNano()%1000000)
 		}
 	}
-	return d.randomDeviceName
+	return d.randomDeviceName, d.loginUUID
 }
 
 func (d *Pan123) headers() map[string]string {
-	dev := d.effectiveDeviceName(false)
+	dev, uuid := d.effectiveDeviceName(false)
 	if d.Platform == "web" {
-		return map[string]string{"platform": "web", "app-version": "3", "devicename": dev, "user-agent": base.UserAgentNT, "origin": Host, "referer": Host + "/"}
+		return map[string]string{
+			"platform":    "web",
+			"app-version": "3",
+			"devicename":  dev,
+			"loginuuid":   uuid,
+			"user-agent":  base.UserAgentNT,
+			"origin":      Host,
+			"referer":     Host + "/",
+		}
 	}
-	return map[string]string{"platform": "android", "devicename": dev, "app-version": "61", "x-app-version": "2.4.0", "user-agent": fmt.Sprintf("123pan/v2.4.0(Android;%s)", dev)}
+	return map[string]string{
+		"platform":      "android",
+		"devicename":    dev,
+		"devicetype":    dev,
+		"devicemodel":   dev,
+		"osversion":     "Android14",
+		"loginuuid":     uuid,
+		"app-version":   "61",
+		"x-app-version": "3.4.1",
+		"user-agent":    fmt.Sprintf("123pan/v3.4.1(Android;%s)", dev),
+	}
 }
 
 // Retry a connection failure on the alternate API host. Never replay a
